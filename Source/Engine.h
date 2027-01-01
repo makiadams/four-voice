@@ -1,6 +1,8 @@
 // Per-voice effects, in plain C++ so they can be tested without a plugin host.
 // Per voice: dry -> chaos ring mod -> drive/fold -> crush -> chorus -> flanger -> grains -> stutter/laser
 //            -> echo (cross-fed) -> space (shimmer) -> pan.
+// Each voice is a middle signal plus a side one. Width only ever adds to the side, so it vanishes in mono and
+// leaves the middle exactly as it was.
 #pragma once
 #include <algorithm>
 #include <array>
@@ -16,8 +18,8 @@ constexpr float twoPi = 6.2831853f;
 struct Controls {
     float spread = 0, drift = 0, speed = 0.3f, chaos = 0;
     float drive = 0, fold = 0, bits = 0, rate = 0;
-    float chMix = 0, chRate = 0.35f, flMix = 0, flRate = 0.25f;
-    float gMix = 0, gSize = 0.3f, gScatter = 0.3f, gPitch = 0.5f;
+    float chMix = 0, chRate = 0.35f, chWidth = 0, flMix = 0, flRate = 0.25f, flWidth = 0;
+    float gMix = 0, gSize = 0.3f, gScatter = 0.3f, gPitch = 0.5f, gSpray = 0;
     float dTime = 0.3f, dFeed = 0.4f, dMix = 0, dCross = 0.5f;
     float rSize = 0.6f, rMix = 0, shimmer = 0;
     float on[effects] = { 1, 1, 1, 1, 1, 1, 1 };
@@ -74,13 +76,13 @@ struct Reverb {
     }
 };
 
-struct Grain { float age = 0, length = 0, delay = 0, ratio = 1; };
+struct Grain { float age = 0, length = 0, delay = 0, ratio = 1, pan = 0; };
 
 struct Lane {
-    Line grainLine, echoLine, shiftLine, chorusLine, flangerLine;
+    Line grainLine, echoLine, shiftLine, chorusLine, flangerLine, grainSide, echoSide;
     std::array<Grain, 8> grains {};
     Reverb left, right;
-    Random random;
+    Random random, panRandom;
     float held = 0, holdCount = 0, spawn = 0;
     float chorusPhase = 0, flangerPhase = 0;
     // Echo: a slow glide for the knob, a crossfade between two scales for chaos jumps.
@@ -95,7 +97,7 @@ struct Lane {
     float pan = 0.5f;
 
     void clear() {
-        for (auto* l : { &grainLine, &echoLine, &shiftLine, &chorusLine, &flangerLine }) l->clear();
+        for (auto* l : { &grainLine, &echoLine, &shiftLine, &chorusLine, &flangerLine, &grainSide, &echoSide }) l->clear();
         left.clear(); right.clear();
         for (auto& g : grains) g = Grain();
         held = shimmerBack = shiftLow = shiftTone = stutterMix = laserMix = 0;
@@ -110,6 +112,9 @@ struct Rack {
     int lasers = 0;       // how many lasers have fired, for the interface
     // Tempo grid for stutters, in samples. gridLength 0 = free running.
     float gridLength = 0, gridPosition = 0;
+    // Chaos grid, in samples. 0 = events come whenever they like.
+    float chaosLength = 0, chaosPosition = 0;
+    int events = 0;       // how many chaos events there have been
 
     void prepare (double sampleRate) {
         sr = (float) sampleRate;
@@ -119,8 +124,9 @@ struct Rack {
             auto& l = lanes[(size_t) v];
             l = Lane();
             l.random.s = 1234567u * (uint32_t) (v + 1);
+            l.panRandom.s = 7654321u * (uint32_t) (v + 1);
             l.chorusPhase = l.flangerPhase = 0.25f * (float) v;
-            l.grainLine.resize ((int) (sr * 2)); l.echoLine.resize ((int) (sr * 4.5f)); l.shiftLine.resize ((int) (sr * 0.2f));
+            l.grainLine.resize ((int) (sr * 2)); l.echoLine.resize ((int) (sr * 4.5f)); l.grainSide.resize ((int) (sr * 2)); l.echoSide.resize ((int) (sr * 4.5f)); l.shiftLine.resize ((int) (sr * 0.2f));
             l.chorusLine.resize ((int) (sr * 0.05f)); l.flangerLine.resize ((int) (sr * 0.02f));
             l.left.prepare (sampleRate, v * 11); l.right.prepare (sampleRate, v * 11 + 23);
             for (auto& d : l.drift) d = l.random.next() * 2.0f - 1.0f;
@@ -130,13 +136,20 @@ struct Rack {
 
     void chaosEvent (Lane& l, float chaos) {
         static const float jumps[] = { 0.5f, 0.75f, 1.0f, 1.5f, 2.0f };
+        if (chaos > 0) ++events;
         l.eventWait = sr * (0.15f + 0.8f * l.random.next());
         const bool hit = l.random.next() < chaos;
         const float scale = hit ? jumps[(int) (l.random.next() * 4.999f)] : 1.0f;
         if (l.scaleFade >= 1.0f && scale != l.scaleA) { l.scaleB = scale; l.scaleFade = 0; }
         l.reverse = hit && l.random.next() < 0.5f;
         if (hit && l.random.next() < 0.5f && l.stutterFor <= 0) {
-            if (gridLength > 0) {
+            if (chaosLength > 0) {
+                float length = chaosLength;
+                while (length > 0.35f * sr) length *= 0.5f;
+                while (length < 0.03f * sr) length *= 2.0f;
+                l.stutterLength = (int) length;
+                startStutter (l);
+            } else if (gridLength > 0) {
                 float length = gridLength * (l.random.next() < 0.5f ? 1.0f : 0.5f);
                 while (length > 0.35f * sr) length *= 0.5f;
                 l.stutterLength = (int) std::max (length, 0.03f * sr);
@@ -159,22 +172,29 @@ struct Rack {
         bool tick = false;
         if (gridLength > 0) { gridPosition += 1.0f; if (gridPosition >= gridLength) { gridPosition = std::fmod (gridPosition, gridLength); tick = true; } }
 
-        float echo[4];
+        bool beat = chaosLength <= 0;
+        if (chaosLength > 0) { chaosPosition += 1.0f; if (chaosPosition >= chaosLength) { chaosPosition = std::fmod (chaosPosition, chaosLength); beat = true; } }
+
+        float echo[4], echoWide[4];
         for (int v = 0; v < 4; ++v) {
             auto& l = lanes[(size_t) v];
             l.echoTime += clamp (0.0008f * (c[v].dTime - l.echoTime), -0.3f / sr, 0.3f / sr);
             if (l.scaleFade < 1.0f) { l.scaleFade = std::min (1.0f, l.scaleFade + 1.0f / (sr * 0.04f)); if (l.scaleFade >= 1.0f) l.scaleA = l.scaleB; }
             echo[v] = l.echoLine.read (l.echoTime * l.scaleA * sr);
-            if (l.scaleFade < 1.0f) echo[v] += l.scaleFade * (l.echoLine.read (l.echoTime * l.scaleB * sr) - echo[v]);
+            echoWide[v] = l.echoSide.read (l.echoTime * l.scaleA * sr);
+            if (l.scaleFade < 1.0f) {
+                echo[v] += l.scaleFade * (l.echoLine.read (l.echoTime * l.scaleB * sr) - echo[v]);
+                echoWide[v] += l.scaleFade * (l.echoSide.read (l.echoTime * l.scaleB * sr) - echoWide[v]);
+            }
         }
         outL = outR = 0;
         const int from = route == 0 ? 3 : route == 1 ? 2 : 1;
         for (int v = 0; v < 4; ++v) {
             auto& l = lanes[(size_t) v];
             const auto& k = c[v];
-            float s = dry[v];
+            float s = dry[v], side = 0;
 
-            if (--l.eventWait <= 0) chaosEvent (l, k.chaos);
+            if (--l.eventWait <= 0 && beat) chaosEvent (l, k.chaos);
             if (l.pending && (tick || gridLength <= 0)) startStutter (l);
             // Voices ring-modulate their neighbour.
             s += s * dry[(v + 3) % 4] * 20.0f * k.chaos;
@@ -203,17 +223,24 @@ struct Rack {
             const float chorus = k.on[chorusFx] * k.chMix;
             if (chorus > 0.0001f) {
                 const float w = twoPi * l.chorusPhase, depth = sr * 0.004f;
-                const float wet = l.chorusLine.read (sr * 0.013f + depth * std::sin (w)) + l.chorusLine.read (sr * 0.019f + depth * std::sin (w + 2.1f));
+                const float one = l.chorusLine.read (sr * 0.013f + depth * std::sin (w)), two = l.chorusLine.read (sr * 0.019f + depth * std::sin (w + 2.1f));
+                const float wet = one + two;
+                side = chorus * 0.55f * k.chWidth * (one - two);      // at full width each tap has its own ear
                 s = s * (1.0f - 0.45f * chorus) + chorus * 0.55f * wet;
             }
             // Flanger: one very short swept tap with feedback.
             l.flangerPhase += (0.04f + 3.0f * k.flRate * k.flRate) / sr; if (l.flangerPhase >= 1) l.flangerPhase -= 1;
             const float flanger = k.on[flangerFx] * k.flMix;
             const float swept = l.flangerLine.read (sr * (0.0004f + 0.0055f * (0.5f - 0.5f * std::cos (twoPi * l.flangerPhase))));
+            const float apart = flanger * k.flWidth;
+            if (apart > 0.0001f) {
+                auto sweep = [&] (float by) { return l.flangerLine.read (sr * (0.0004f + 0.0055f * (0.5f - 0.5f * std::cos (twoPi * (l.flangerPhase + by))))); };
+                side += 0.7f * apart * (sweep (0.13f) - sweep (-0.13f));
+            }
             l.flangerLine.push (s + swept * 0.8f * flanger);
-            if (flanger > 0.0001f) s = (s + swept * flanger) / (1.0f + 0.35f * flanger);
+            if (flanger > 0.0001f) { s = (s + swept * flanger) / (1.0f + 0.35f * flanger); side /= 1.0f + 0.35f * flanger; }
 
-            l.grainLine.push (s);
+            l.grainLine.push (s); l.grainSide.push (side);
             const float size = sr * (0.01f + 0.35f * k.gSize);
             if (--l.spawn <= 0) {
                 l.spawn = size / 3.0f;
@@ -222,29 +249,35 @@ struct Rack {
                     if (l.random.next() < k.gScatter * 0.5f) semis += l.random.next() < 0.5f ? -12.0f : 12.0f;
                     float ratio = std::pow (2.0f, semis / 12.0f);
                     if (l.reverse) ratio = -ratio;
-                    g.age = 0; g.length = size; g.ratio = ratio;
+                    g.age = 0; g.length = size; g.ratio = ratio; g.pan = l.panRandom.next() * 2.0f - 1.0f;
                     g.delay = std::max (0.0f, ratio - 1.0f) * size + 2.0f + l.random.next() * k.gScatter * sr * 0.9f;
                     break;
                 }
             }
             const float grainMix = k.on[grainFx] * k.gMix;
-            float cloud = 0;
+            float cloud = 0, cloudSide = 0;
             for (auto& g : l.grains) {
                 if (g.age >= g.length) continue;
-                if (grainMix > 0) cloud += (0.5f - 0.5f * std::cos (twoPi * g.age / g.length)) * l.grainLine.read (g.delay);
+                if (grainMix > 0) {
+                    const float y = (0.5f - 0.5f * std::cos (twoPi * g.age / g.length)) * l.grainLine.read (g.delay);
+                    cloud += y; cloudSide += y * g.pan * k.gSpray;
+                }
                 g.delay += 1.0f - g.ratio; g.age += 1;
             }
-            s += (cloud * 0.8f - s) * grainMix;
+            s += (cloud * 0.8f - s) * grainMix; side += (cloudSide * 1.1f - side) * grainMix;
 
             // Stutter: repeats one slice, faded in, out and across every loop so it never clicks.
             if (l.stutterFor > 0 || l.stutterMix > 0) {
                 l.stutterMix = clamp (l.stutterMix + ((float) l.stutterFor > fade ? 1.0f : -1.0f) / fade);
                 const int pos = (l.octave ? l.stutterAt * 2 : l.stutterAt) % l.stutterLength;
                 const float seam = fade * (l.octave ? 2.0f : 1.0f), base = (float) (l.stutterAt + l.stutterLength + 1);
-                float y = l.grainLine.read (base - (float) pos);
+                float y = l.grainLine.read (base - (float) pos), z = l.grainSide.read (base - (float) pos);
                 const float into = (float) (pos - l.stutterLength) + seam;
-                if (into > 0) y += into / seam * (l.grainLine.read (base - (float) pos + (float) l.stutterLength) - y);
-                s += (y - s) * l.stutterMix;
+                if (into > 0) {
+                    y += into / seam * (l.grainLine.read (base - (float) pos + (float) l.stutterLength) - y);
+                    z += into / seam * (l.grainSide.read (base - (float) pos + (float) l.stutterLength) - z);
+                }
+                s += (y - s) * l.stutterMix; side += (z - side) * l.stutterMix;
                 if (l.stutterFor > 0) --l.stutterFor;
                 ++l.stutterAt;
             }
@@ -253,7 +286,8 @@ struct Rack {
                 const float length = sr * 0.3f, t = (float) l.laserAt;
                 l.laserMix = std::min (1.0f, l.laserMix + 1.0f / fade);
                 const float y = l.grainLine.read (1.0f + sr * 0.15f * std::exp (-t / (sr * 0.04f)));
-                s += (y - s) * l.laserMix * clamp ((length - t) / fade);
+                const float amount = l.laserMix * clamp ((length - t) / fade);
+                s += (y - s) * amount; side -= side * amount;
                 if (++l.laserAt > (int) length) l.laserAt = -1;
             }
 
@@ -261,12 +295,16 @@ struct Rack {
             const float back = echo[v] + (echo[(v + from) % 4] - echo[v]) * k.dCross;
             l.echoLine.push (0.6f * std::tanh ((s * k.on[echoFx] + back * 1.15f * k.dFeed) / 0.6f));
             s += echo[v] * 1.5f * k.dMix;
+            const float backWide = echoWide[v] + (echoWide[(v + from) % 4] - echoWide[v]) * k.dCross;
+            l.echoSide.push (0.6f * std::tanh ((side * k.on[echoFx] + backWide * 1.15f * k.dFeed) / 0.6f));
+            side += echoWide[v] * 1.5f * k.dMix;
 
             // Space, with an octave-up shimmer fed back into the reverb. The loop removes DC and lows,
             // softens highs, and its gain is scaled to the room size, so it always dies away.
             const float roomFeed = 0.70f + 0.26f * k.rSize;
             const float roomIn = (s * k.on[spaceFx] + l.shimmerBack) * 0.06f;
-            const float roomL = l.left.process (roomIn, roomFeed), roomR = l.right.process (roomIn, roomFeed);
+            const float roomWide = side * k.on[spaceFx] * 0.06f;
+            const float roomL = l.left.process (roomIn + roomWide, roomFeed), roomR = l.right.process (roomIn - roomWide, roomFeed);
             const float room = 0.5f * (roomL + roomR);
             l.shiftLow += lowCut * (room - l.shiftLow);
             l.shiftTone += toneCut * (room - l.shiftLow - l.shiftTone);
@@ -294,8 +332,9 @@ struct Rack {
             l.pan = clamp (0.5f + 0.5f * (k.spread * position[v] + k.drift * l.driftNow * 1.4f));
 
             const float gl = std::sqrt (1.0f - l.pan), gr = std::sqrt (l.pan), wet = 2.5f * k.rMix;
-            const float wl = s * gl + (roomL + sparkle) * wet * (0.5f + 0.5f * gl);
-            const float wr = s * gr + (roomR + sparkle) * wet * (0.5f + 0.5f * gr);
+            const float wide = side * 0.7071f;
+            const float wl = s * gl + wide + (roomL + sparkle) * wet * (0.5f + 0.5f * gl);
+            const float wr = s * gr - wide + (roomR + sparkle) * wet * (0.5f + 0.5f * gr);
             outL += wl; outR += wr;
             voiceOut[v] = 0.5f * (wl + wr);
         }

@@ -9,7 +9,7 @@ jobs:
       - run: cmake --build build --config Release -j 4
       - run: |
           cd build/FourVoice_artefacts/Release
-          codesign --force --deep -s - "VST3/Four Voice v06.vst3" "AU/Four Voice v06.component"
+          codesign --force --deep -s - "VST3/Four Voice v07.vst3" "AU/Four Voice v07.component"
           zip -qry ../../../FourVoice-mac.zip VST3 AU Standalone
       - uses: actions/upload-artifact@v4
         with: { name: FourVoice-mac, path: FourVoice-mac.zip }
@@ -32,13 +32,13 @@ jobs:
       - name: Package
         shell: bash
         run: |
-          mkdir -p "pack/Four Voice v06"
-          cp -r "build/FourVoice_artefacts/Release/VST3/Four Voice v06.vst3" "pack/Four Voice v06/"
-          cp "Packaging/READ ME FIRST (Windows).txt" "pack/Four Voice v06/READ ME FIRST.txt"
+          mkdir -p "pack/Four Voice v07"
+          cp -r "build/FourVoice_artefacts/Release/VST3/Four Voice v07.vst3" "pack/Four Voice v07/"
+          cp "Packaging/READ ME FIRST (Windows).txt" "pack/Four Voice v07/READ ME FIRST.txt"
           find pack -type f
-          "$(find build -name juce_vst3_helper.exe | head -1)" -create -version 0.6.0 -path "$(cygpath -w "$PWD/pack/Four Voice v06/Four Voice v06.vst3")"
+          "$(find build -name juce_vst3_helper.exe | head -1)" -create -version 0.7.0 -path "$(cygpath -w "$PWD/pack/Four Voice v07/Four Voice v07.vst3")"
       - uses: actions/upload-artifact@v4
-        with: { name: Four-Voice-v06-Windows, path: pack }
+        with: { name: Four-Voice-v07-Windows, path: pack }
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: windows-screenshots, path: shots }

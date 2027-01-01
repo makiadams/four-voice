@@ -1,4 +1,4 @@
-FOUR VOICE v06 (test version)
+FOUR VOICE v07 (test version)
 A four-voice synth for 64-bit Windows 10 or 11. VST3 only.
 
 
@@ -8,7 +8,7 @@ INSTALL
 
 2. Right-click the zip, choose Extract All, and open the extracted folder.
 
-3. Copy the whole "Four Voice v06.vst3" folder into:
+3. Copy the whole "Four Voice v07.vst3" folder into:
       C:\Program Files\Common Files\VST3
    Windows will ask for permission. Create the VST3 folder if it's missing.
 
@@ -24,6 +24,9 @@ THINGS TO TRY
 
 - Drag any bar. Hold Shift while dragging to set how much the mod envelope
   moves it.
+- Give each voice its own wave. Shift-click a wave to set all four.
+- Play a chord with strum up and snap turned to either side.
+- Turn up smear and play short notes.
 - Play a chord, then turn up spread and drift and watch the rings.
 - Chaos above 85% has lasers.
 - Click [randomise] until something good happens, then [save] it.
@@ -35,7 +38,7 @@ Start with your volume low. Some settings get loud.
 
 FOUND A BUG?
 
-This is the first Windows version, so please look out for: the window
+Windows is still new for this plugin, so please look out for: the window
 looking wrong, resizing, and your computer keyboard not playing notes after
 you click the plugin. Say what you were doing and which music app and
 Windows version you use, and send a screenshot if you can see it.
@@ -44,4 +47,4 @@ Windows version you use, and send a screenshot if you can see it.
 REMOVE IT
 
 Delete the folder you copied in step 3. To remove saved presets too, paste
-%APPDATA% into File Explorer's address bar and delete "Four Voice v06".
+%APPDATA% into File Explorer's address bar and delete "Four Voice v07".

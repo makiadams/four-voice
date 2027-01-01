@@ -1,5 +1,5 @@
-// Factory sounds, and the user's own, kept as one small file each in ~/Library/Audio/Presets/Four Voice v06
-// (Windows: %APPDATA%\Four Voice v06).
+// Factory sounds, and the user's own, kept as one small file each in ~/Library/Audio/Presets/Four Voice v07
+// (Windows: %APPDATA%\Four Voice v07).
 #pragma once
 #include <map>
 
@@ -15,16 +15,22 @@ struct Presets {
     Values loaded;            // what the current preset sounds like, to spot changes
     juce::String loadedKey;
 
-    explicit Presets (Processor& p) : processor (p) { refresh(); if (current().name.isEmpty()) setCurrent ({ "01 init", false, {} }); }
+    explicit Presets (Processor& p) : processor (p) { bringOld(); refresh(); if (current().name.isEmpty()) setCurrent ({ "01 init", false, {} }); }
 
     // Tests point this somewhere else.
     static juce::File& folder() {
        #if JUCE_MAC
-        static juce::File f = juce::File::getSpecialLocation (juce::File::userHomeDirectory).getChildFile ("Library/Audio/Presets/Four Voice v06");
+        static juce::File f = juce::File::getSpecialLocation (juce::File::userHomeDirectory).getChildFile ("Library/Audio/Presets/Four Voice v07");
        #else
-        static juce::File f = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("Four Voice v06");
+        static juce::File f = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("Four Voice v07");
        #endif
         return f;
+    }
+    // The first time v07 runs, it copies your v06 presets across. The originals stay where they are.
+    static void bringOld() {
+        const auto old = folder().getSiblingFile ("Four Voice v06");
+        if (folder().exists() || ! old.isDirectory()) return;
+        if (folder().createDirectory()) for (const auto& f : old.findChildFiles (juce::File::findFiles, false, "*.fourvoice")) f.copyFileTo (folder().getChildFile (f.getFileName()));
     }
     static juce::String tidy (const juce::String& name) {
         return juce::File::createLegalFileName (juce::StringArray::fromTokens (name, " \t\r\n", "").joinIntoString (" ").trim()).trimCharactersAtStart (". ").substring (0, 18).trim();
@@ -94,7 +100,7 @@ struct Presets {
     }
     bool save (const juce::String& name) {
         juce::XmlElement xml ("FourVoicePreset");
-        xml.setAttribute ("version", 6);
+        xml.setAttribute ("version", 7);
         eachParameter ([&xml] (auto& p) {
             auto* x = xml.createNewChildElement ("PARAM");
             x->setAttribute ("id", p.getParameterID()); x->setAttribute ("value", (double) p.convertFrom0to1 (p.getValue()));

@@ -23,12 +23,12 @@ static std::vector<float> run (std::function<void (Controls&)> set, int playing 
 static double rms (const std::vector<float>& x, size_t a, size_t b) { double s = 0; for (size_t i = a; i < b; ++i) s += x[i] * x[i]; return std::sqrt (s / (double) (b - a)); }
 
 // Steady sine in one voice; counts sudden kinks in its output.
-static int clicks (float chaos, float grid, int& lasers) {
-    Rack r; r.prepare (44100); r.gridLength = grid;
+static int clicks (float chaos, float grid, int& lasers, float chaosGrid = 0) {
+    Rack r; r.prepare (44100); r.gridLength = grid; r.chaosLength = chaosGrid;
     Controls c[4]; for (auto& k : c) { k.chaos = chaos; k.dMix = 0.6f; k.rMix = 0.3f; k.shimmer = 0.5f; }
     int count = 0, last = -999; float a = 0, b = 0;
     for (int i = 0; i < 882000; ++i) {
-        float d[4] = { 0.1f * std::sin ((float) std::fmod (twoPi * 220.0 * i / 44100, (double) twoPi)), 0, 0, 0 }, L, R, v[4];
+        float d[4] = { 0.1f * std::min (1.0f, (float) i / 4000.0f) * std::sin ((float) std::fmod (twoPi * 220.0 * i / 44100, (double) twoPi)), 0, 0, 0 }, L, R, v[4];
         r.process (d, c, L, R, v);
         if (std::abs (v[0] - 2 * b + a) > 0.006f && i - last > 200) { ++count; last = i; }
         a = b; b = v[0];
@@ -66,10 +66,12 @@ int main() {
         check (n == 0 && (chaos > 0.85f ? lasers > 0 && lasers < 20 : lasers == 0), text);
     }
 
+    for (float length : { 2756.25f, 5512.5f, 22050.0f }) { const int n = clicks (1.0f, 0, lasers, length); char text[96]; std::snprintf (text, sizeof text, "chaos on a %.0f-sample grid: %d clicks", length, n); check (n == 0, text); }
+
     // Everything on full, then everything on full while the sound is cleared.
     bool finite = true; Rack r; r.prepare (48000); Controls c[4];
     for (auto& k : c) { k.spread = k.drift = k.speed = k.chaos = k.drive = k.fold = k.bits = k.rate = k.chMix = k.chRate = k.flMix = k.flRate = 1;
-                        k.gMix = k.gSize = k.gScatter = k.gPitch = k.dFeed = k.dMix = k.dCross = k.rSize = k.rMix = k.shimmer = 1; k.dTime = 1.5f; }
+                        k.gMix = k.gSize = k.gScatter = k.gPitch = k.dFeed = k.dMix = k.dCross = k.rSize = k.rMix = k.shimmer = k.chWidth = k.flWidth = k.gSpray = 1; k.dTime = 1.5f; }
     const auto start = std::chrono::steady_clock::now(); float L = 0, R = 0, v[4];
     for (int i = 0; i < 480000; ++i) { float in[4]; for (int q = 0; q < 4; ++q) in[q] = saw (i, q); r.process (in, c, L, R, v); finite = finite && std::isfinite (L) && std::isfinite (R); }
     const double cpu = std::chrono::duration<double> (std::chrono::steady_clock::now() - start).count() * 10;

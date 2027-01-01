@@ -3,16 +3,16 @@ set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "")
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "")
 # Windows: build the Microsoft runtime in, so nobody has to install it separately.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-project(FourVoice VERSION 0.6.0)
+project(FourVoice VERSION 0.7.0)
 set(CMAKE_CXX_STANDARD 17)
 include(FetchContent)
 FetchContent_Declare(JUCE GIT_REPOSITORY https://github.com/juce-framework/JUCE.git GIT_TAG 8.0.4 GIT_SHALLOW ON)
 FetchContent_MakeAvailable(JUCE)
 juce_add_plugin(FourVoice
-  PRODUCT_NAME "Four Voice v06"
-  BUNDLE_ID com.fourvoice.v06
+  PRODUCT_NAME "Four Voice v07"
+  BUNDLE_ID com.fourvoice.v07
   PLUGIN_MANUFACTURER_CODE Fvce
-  PLUGIN_CODE Fv06
+  PLUGIN_CODE Fv07
   FORMATS VST3 AU Standalone
   IS_SYNTH TRUE
   NEEDS_MIDI_INPUT TRUE)

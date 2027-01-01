@@ -26,6 +26,15 @@ static double pitch (const std::vector<float>& x, size_t a, size_t b) {   // bes
     for (int l = 60; l < 400; ++l) { double s = 0; for (size_t i = a; i + 400 < b; ++i) s += x[i] * x[i + (size_t) l]; if (s > best * 1.02) { best = s; lag = l; } }
     return 44100.0 / lag;
 }
+static double cents (const std::vector<float>& x, size_t a, size_t b, double hz) {   // how far the strongest tone near hz is from it
+    double best = 0, off = 99;
+    for (int c = -60; c <= 60; c += 2) {
+        const double w = juce::MathConstants<double>::twoPi * hz * std::exp2 (c / 1200.0) / 44100; double re = 0, im = 0;
+        for (size_t i = a; i < b; ++i) { const double window = 0.5 - 0.5 * std::cos (juce::MathConstants<double>::twoPi * (double) (i - a) / (double) (b - a)); re += x[i] * window * std::cos (w * (double) i); im += x[i] * window * std::sin (w * (double) i); }
+        if (re * re + im * im > best) { best = re * re + im * im; off = c; }
+    }
+    return off;
+}
 static float kink (const std::vector<float>& x, size_t a, size_t b) { float m = 0; for (size_t i = a; i < b; ++i) m = juce::jmax (m, std::abs (x[i] - x[i - 1])); return m; }
 
 int main (int argc, char** argv) {
@@ -58,6 +67,45 @@ int main (int argc, char** argv) {
       size_t at = 6000; while (at < x.size() && std::abs (x[at]) < 0.005f) ++at;
       check (std::abs ((double) at - 11025) < 400, "a synced 1/8 echo at 120 bpm lands on time (" + juce::String ((double) at / 44.1, 0) + " ms)");
       p->setPlayHead (nullptr); }
+    for (int w = 0; w < waves::count; ++w) for (float bend : { 0.0f, 1.0f }) {
+      auto p = plain(); for (int v = 1; v <= 4; ++v) p->set ("wave" + juce::String (v), (float) w / (float) (waves::count - 1)); p->set ("pd", bend); p->set ("cutoff", 1);
+      const int held = w == waves::bowed ? 220500 : 44100;   // its two strings beat slowly, so listen for longer
+      auto x = play (*p, { { 0, Midi::noteOn (1, 69, loud) }, { held, Midi::noteOff (1, 69) } }, held + 88200);
+      const double off = cents (x, 16000, (size_t) held, 440); const float level = peak (x, 22050, 44100);
+      check (std::abs (off) <= 4 && level > 0.04f && level < 0.5f && peak (x, (size_t) held + 76000, (size_t) held + 88000) < 0.0001f, juce::String (waves::name[w]) + " at bend " + juce::String (bend, 0) + " is in tune, a sensible level, and stops (" + juce::String (off, 0) + " cents, " + juce::String (level, 2) + ")"); }
+    { auto p = plain(); for (int v = 1; v <= 4; ++v) p->set ("wave" + juce::String (v), 1.0f / (float) (waves::count - 1)); p->set ("cutoff", 0.3f); auto x = play (*p, { { 0, Midi::noteOn (1, 57, loud) } }, 22528);
+      const float before = kink (x, 15000, 22000); p->set ("wave1", 2.0f / (float) (waves::count - 1)); auto y = play (*p, {}, 8192); check (kink (y, 1, 2000) < before * 3.0f, "changing wave mid-note doesn't click (" + juce::String (kink (y, 1, 2000) / before, 2) + "x normal movement)"); }
+    { // Strum: four notes at once should start one after another, each keeping its length, even if let go early.
+      auto starts = [&] (Processor& p, int length, Host* host) { std::vector<std::pair<int, Midi>> e; for (int i = 0; i < 4; ++i) { e.push_back ({ 0, Midi::noteOn (1, 57 + i, loud) }); e.push_back ({ length, Midi::noteOff (1, 57 + i) }); }
+          std::array<int, 4> first { -1, -1, -1, -1 }; juce::AudioBuffer<float> audio (2, 64); for (int at = 0; at < 88200; at += 64) { juce::MidiBuffer m; for (auto& [t, x] : e) if (t >= at && t < at + 64) m.addEvent (x, t - at); if (host) host->beat = at / 44100.0 * 2; p.processBlock (audio, m);
+              for (int v = 0; v < 4; ++v) if (first[(size_t) v] < 0 && p.voice (v).envLevel > 0) first[(size_t) v] = at; } bool quiet = true; for (int v = 0; v < 4; ++v) quiet = quiet && ! p.voice (v).isVoiceActive(); first[0] += quiet ? 0 : 100000; return first; };
+      auto p = plain(); auto a = starts (*p, 8820, nullptr); check (a[0] < 130 && a[3] < 130, "without strum a chord starts together and stops");
+      p = plain(); p->set ("strum", 0.5f); a = starts (*p, 1000, nullptr); check (a[0] < 130 && std::abs (a[1] - 4410) < 130 && std::abs (a[2] - 8820) < 130 && std::abs (a[3] - 13230) < 130, "strum spaces a short chord out evenly, then it stops");
+      Host host; p = plain(); p->setPlayHead (&host); p->set ("sync", 1); p->set ("strum", 0.5f); a = starts (*p, 8820, &host); check (std::abs (a[1] - 5512) < 130 && std::abs (a[3] - 16537) < 130, "with sync on it lands on 1/16 notes"); p->setPlayHead (nullptr); }
+    { auto at = [&] (float snap, size_t from) { auto p = plain(); p->set ("snap", snap); auto x = play (*p, { { 0, Midi::noteOn (1, 57, loud) } }, 22528); return pitch (x, from, from + 1400); };
+      check (at (1.0f, 300) > 330 && at (0.0f, 600) < 180 && std::abs (at (1.0f, 15000) - 220) < 3 && std::abs (at (0.0f, 15000) - 220) < 3, "snap drops or pops into the right pitch"); }
+    { auto p = plain(); for (float solid : { 0.01f, 0.4f, 0.7f, 1.0f }) { p->set ("material", solid); p->set ("r", 0); auto x = play (*p, { { 0, Midi::noteOn (1, 57, loud) }, { 11025, Midi::noteOff (1, 57) } }, 88200);
+        check (peak (x, 200, 11025) > 0.02f && peak (x, 200, 11025) < 0.7f && peak (x, 80000, 88000) < 0.0001f, "material " + juce::String (juce::roundToInt (solid * 100)) + "% rings and dies away"); } }
+    { auto p = plain(); p->set ("smear", 0.9f); p->set ("r", 0); auto x = play (*p, { { 0, Midi::noteOn (1, 57, loud) }, { 11025, Midi::noteOff (1, 57) } }, 44100 * 8);
+      check (peak (x, 30000, 50000) > 0.03f && std::abs (pitch (x, 30000, 40000) - 220) < 4, "smear holds the end of a note, at its own pitch");
+      auto y = play (*p, {}, 44100 * 50); check (peak (y, 44100 * 45, 44100 * 50) < 0.001f, "and fades in the end");
+      play (*p, { { 0, Midi::noteOn (1, 57, loud) }, { 5000, Midi::noteOff (1, 57) } }, 22050); p->killRequested = true; play (*p, {}, 512); check (peak (play (*p, {}, 22050), 0, 22050) < 0.0001f, "kill tails stops it"); }
+    { Host host; auto p = plain(); p->setPlayHead (&host); p->set ("chaos", 1); p->set ("grid", 0.75f); int seen = 0, off = 0; juce::AudioBuffer<float> audio (2, 1); int n = 0;
+      for (int at = 0; at < 441000; ++at) { host.beat = at / 44100.0 * 2; juce::MidiBuffer m; p->processBlock (audio, m); if (p->rack.events != seen) { seen = p->rack.events; ++n; const double into = std::fmod (host.beat * 4 + 0.01, 1.0); if (into > 0.02) ++off; } }
+      check (n > 10 && off == 0, "with the grid on, chaos only strikes on 1/16 notes (" + juce::String (n) + " times)"); p->setPlayHead (nullptr); }
+    { // Width and spray must widen one voice, and leave the mono sum alone.
+      for (auto [mix, width, name] : { std::tuple { "chMix", "chWidth", "chorus width" }, { "flMix", "flWidth", "flanger width" }, { "gMix", "gSpray", "grain spray" } }) {
+        auto run = [&, mix = mix, width = width] (float w) { auto p = plain(); p->set (mix, 0.8f); p->set (width, w); juce::AudioBuffer<float> audio (2, 512); double side = 0, mid = 0; std::vector<float> mono; play (*p, {}, 88064);   // let the reverb empty first
+            for (int b = 0; b < 170; ++b) { juce::MidiBuffer m; if (b == 0) m.addEvent (Midi::noteOn (1, 57, loud), 0); p->processBlock (audio, m); for (int i = 0; i < 512; ++i) { const float l = audio.getSample (0, i), r = audio.getSample (1, i); side += (l - r) * (l - r); mid += (l + r) * (l + r); mono.push_back (l + r); } }
+            return std::pair { std::sqrt (side / mid), mono }; };
+        const auto none = run (0), full = run (1); float change = 0; for (size_t i = 0; i < none.second.size(); ++i) change = juce::jmax (change, std::abs (none.second[i] - full.second[i]));
+        check (none.first < 0.001 && full.first > 0.15 && change < 0.0001f, juce::String (name) + ": one note goes from mono to wide (" + juce::String (full.first, 2) + ") and nothing is lost in mono"); } }
+    check (std::abs (division::seconds (0.8f, 120, 0, 1) - 0.5f) < 0.001f && std::abs (division::seconds (0.8f, 120, 1, 1) - 0.375f) < 0.001f && std::abs (division::seconds (0.8f, 120, 2, 1) - 0.25f) < 0.001f
+           && std::abs (division::seconds (0.8f, 120, 3, 1) - 1.0f / 6) < 0.001f && std::abs (division::seconds (0.8f, 120, 3, 0) - 0.5f) < 0.001f, "decoupled echoes land on 1/4, 1/8d, 1/8 and 1/8t");
+    { auto place = juce::File::createTempFile ("fv"); place.createDirectory(); auto old = place.getChildFile ("Four Voice v06"); old.createDirectory(); old.getChildFile ("Mine.fourvoice").replaceWithText ("<FourVoicePreset version=\"6\"><PARAM id=\"vol\" value=\"0.33\"/></FourVoicePreset>");
+      Presets::folder() = place.getChildFile ("Four Voice v07"); auto p = fresh(); Presets presets (*p); const auto* mine = presets.findUser ("mine");
+      check (mine != nullptr && presets.load (*mine) && std::abs (p->state.getParameter ("vol")->getValue() - 0.33f) < 0.001f && p->state.getParameter ("wave1")->getValue() == 0 && old.getChildFile ("Mine.fourvoice").existsAsFile(), "v06 presets come across, and the originals stay");
+      place.deleteRecursively(); Presets::folder() = scratch; }
     { auto p = fresh(); auto& rng = juce::Random::getSystemRandom(); bool ok = true;
       for (int i = 0; i < 40; ++i) { p->randomise(); p->set ("chaos", rng.nextFloat()); p->set ("sync", (float) (i % 2));
         for (float s : play (*p, { { 0, Midi::noteOn (1, 40 + i, loud) }, { 300, Midi::noteOn (1, 47 + i, loud) }, { 9000, Midi::allNotesOff (1) } }, 22050)) ok = ok && std::isfinite (s) && std::abs (s) < 2.0f; }
@@ -89,12 +137,17 @@ int main (int argc, char** argv) {
       t.openMenu (true); check (taker() == &t.menu.name, "naming a preset does"); t.closeMenu(); check (taker() == nullptr, "until it closes");
       t.prompt.listen (true); check (taker() == &t.prompt, "clicking the prompt does"); t.prompt.setText ("volume 80"); t.prompt.onReturnKey(); check (taker() == nullptr, "until Return");
       t.prompt.listen (true); t.clickedOn (t.findBar ("cutoff")); check (taker() == nullptr, "or a click anywhere else");
-      play (*p, { { 0, Midi::noteOn (1, 45, loud) }, { 20, Midi::noteOn (1, 52, loud) }, { 40, Midi::noteOn (1, 57, loud) }, { 60, Midi::noteOn (1, 64, loud) } }, 4096); shoot ("1-init");
+      play (*p, { { 0, Midi::noteOn (1, 45, loud) }, { 20, Midi::noteOn (1, 52, loud) }, { 40, Midi::noteOn (1, 57, loud) }, { 60, Midi::noteOn (1, 64, loud) } }, 4096); t.show (2); shoot ("1-init");
       auto value = [&] (const char* id) { return p->state.getParameter (id)->getValue(); };
       t.command ("color amber"); t.command ("spread 100"); t.command ("shimmer 80"); t.command ("cutoff 800"); t.command ("cutoff mod 30"); t.command ("mod decay 300"); t.command ("echo mix 40"); t.command ("speed 20"); t.command ("flanger 60"); t.command ("sync");
       check (std::abs (value ("spread") - 1) < 0.001f && std::abs (value ("shimmer") - 0.8f) < 0.001f && std::abs (p->state.getRawParameterValue ("cutoff")->load() - 800) < 1 && std::abs (value ("cutoffMod") - 0.65f) < 0.001f
              && std::abs (p->state.getRawParameterValue ("md")->load() - 0.3f) < 0.001f && std::abs (value ("dMix") - 0.4f) < 0.001f && std::abs (value ("speed") - 0.2f) < 0.001f && std::abs (value ("flMix") - 0.6f) < 0.001f && value ("sync") > 0.5f, "typed commands");
-      t.command ("mix 20"); check (t.message.startsWith ("which one?"), "unclear commands ask"); shoot ("2-amber");
+      t.command ("wave bowed"); t.command ("wave 2 glass"); t.command ("grid 1/16"); t.command ("snap -40"); t.command ("decouple 50"); t.command ("strum 30");
+      auto wave = [&] (const char* id) { return juce::roundToInt (value (id) * (float) (waves::count - 1)); };
+      check (wave ("wave1") == waves::bowed && wave ("wave2") == waves::glass && wave ("wave4") == waves::bowed && std::abs (value ("grid") - 0.75f) < 0.001f && std::abs (value ("snap") - 0.3f) < 0.001f && std::abs (value ("dSplit") - 0.5f) < 0.001f && std::abs (value ("strum") - 0.3f) < 0.001f, "typed commands for the new controls");
+      t.waveButtons[5]->onClick(); check (wave ("wave2") == waves::throat, "the wave arrows step through the waves"); t.waveButtons[3]->onClick();
+      t.command ("mix 20"); check (t.message.startsWith ("which one?"), "unclear commands ask"); t.show (5); shoot ("2-amber");
+      check (t.prompt.getText().isEmpty(), "the prompt clears after a command");
       // Drag cutoff, pressing and releasing Shift on the way.
       auto* bar = t.findBar ("cutoff"); auto source = juce::Desktop::getInstance().getMainMouseSource();
       auto event = [&] (float x, bool shift) { return juce::MouseEvent (source, { x, 5 }, juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier | (shift ? juce::ModifierKeys::shiftModifier : 0)), 1, 0, 0, 0, 0, bar, bar, juce::Time(), { 100, 5 }, juce::Time(), 1, true); };
@@ -102,13 +155,32 @@ int main (int argc, char** argv) {
       bar->mouseDrag (event (117, true)); const bool still = std::abs (bar->value() - a) < 0.001f && std::abs (bar->mod()) < 0.001f;
       bar->mouseDrag (event (151, true)); const float m = bar->mod(), held = bar->value(); bar->mouseDrag (event (134, false)); const float b = bar->value(); bar->mouseUp (event (134, false));
       check (still && std::abs (a - 0.6f) < 0.002f && std::abs (m - 0.2f) < 0.002f && std::abs (held - a) < 0.001f && std::abs (b - 0.5f) < 0.002f && std::abs (bar->mod() - 0.2f) < 0.002f && t.modUsed, "Shift switches to mod and back mid-drag");
+      // Effect tabs: a click opens, a drag sets, and neither a click nor a double-click changes the sound.
+      auto on = [&] (Bar& target, float x, bool shift) { return juce::MouseEvent (source, { x, 30 }, juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier | (shift ? juce::ModifierKeys::shiftModifier : 0)), 1, 0, 0, 0, 0, &target, &target, juce::Time(), { 20, 30 }, juce::Time(), 1, true); };
+      auto& drive = *t.tabs[0]; auto& echo = *t.tabs[5]; const auto steps = p->history.size(); const float mix = value ("dMix");
+      echo.mouseDown (on (echo, 20, false)); echo.mouseUp (on (echo, 20, false)); echo.mouseDoubleClick (on (echo, 20, false));
+      check (t.openEffect == 5 && t.findBar ("echo time")->isVisible() && t.sync.isVisible() && ! t.findBar ("chorus speed")->isVisible() && value ("dMix") == mix && p->history.size() == steps, "clicking a tab opens the effect and changes nothing else");
+      t.command ("drive 0"); t.command ("fold 0"); t.show (5); const bool quiet = ! drive.running();
+      drive.mouseDown (on (drive, 20, false)); drive.mouseDrag (on (drive, 105, false)); const float set = value ("drive"); drive.mouseDrag (on (drive, 105, true)); drive.mouseDrag (on (drive, 139, true)); drive.mouseUp (on (drive, 139, true));
+      check (quiet && std::abs (set - 0.5f) < 0.002f && std::abs (drive.mod() - 0.2f) < 0.002f && std::abs (value ("drive") - 0.5f) < 0.002f && drive.running() && t.openEffect == 5, "dragging a tab sets it, Shift sets its mod, and the open effect stays open");
+      for (auto* b : t.voiceButtons) if (b->getTitle().startsWith ("drive")) b->onClick(); check (! drive.running(), "an effect with no voices counts as off"); for (auto* b : t.voiceButtons) if (b->getTitle().startsWith ("drive")) b->onClick();
+      t.command ("grain size 40"); check (t.openEffect == 4 && t.findBar ("grain size")->isVisible(), "typing a control opens its effect");
+      check (t.tag.find (t.findBar ("grain spray")->getBounds().getCentre()) == t.findBar ("grain spray") && t.tag.find (drive.getBounds().getCentre()) == &drive && t.tag.find (t.sync.getBounds().getCentre()) == nullptr, "drag mod only lands on what you can see");
+      bool tidy = true;
+      for (int e = 0; e < 7; ++e) { t.show (e); std::vector<juce::Component*> seen; for (auto* c : t.getChildren()) if (c->isVisible() && c != &t.bubble && c != &t.guy && c != &t.tag && c != &t.rings) seen.push_back (c);
+          for (size_t i = 0; i < seen.size(); ++i) { if (! t.getLocalBounds().contains (seen[i]->getBounds())) { tidy = false; std::cout << seen[i]->getTitle() << " is outside\n"; } for (size_t j = 0; j < i; ++j) if (seen[i]->getBounds().intersects (seen[j]->getBounds())) { tidy = false; std::cout << seen[i]->getTitle() << " overlaps " << seen[j]->getTitle() << "\n"; } } }
+      check (tidy, "nothing overlaps, whichever effect is open");
+      check (p->state.state.getProperty ("effect") == juce::var (6), "the open effect is remembered"); t.show (5); t.command ("drive 0"); t.command ("drive mod 0");
       // Use the menu the way a click does.
       auto pick = [&] (const char* text) { for (auto* row : t.menu.rows) if (row->text.trim() == text) { auto f = row->action; f(); juce::MessageManager::getInstance()->runDispatchLoopUntil (100); return; } };
       t.openMenu (false); pick ("06 pluck"); check (t.presets.current().name == "06 pluck" && ! t.menu.isVisible(), "picking a preset in the menu loads it");
       t.openMenu (false); pick ("save as new..."); check (t.menu.isVisible() && t.menu.naming, "save as new asks for a name"); t.closeMenu(); t.undo.onClick();
       t.openMenu (false); shoot ("3-menu"); t.openMenu (true); shoot ("4-save"); t.closeMenu();
-      t.command ("chaos 90"); t.command ("bits 50"); t.command ("color ice"); window->setSize (700, 568); shoot ("5-small");
-      int longest = 0; for (const auto& q : quips::all()) for (const auto& line : q.second) longest = juce::jmax (longest, line.length()); check (longest < 32, "every quip fits the bubble"); }
+      t.command ("chaos 90"); t.command ("bits 50"); t.command ("color ice"); window->setSize (700, 700 * deskHeight / deskWidth); shoot ("5-small");
+      int longest = 0; for (const auto& q : quips::all()) for (const auto& line : q.second) longest = juce::jmax (longest, line.length()); check (longest < 32, "every quip fits the bubble");
+      bool fair = true, all = true;
+      for (const auto& [about, lines] : quips::all()) { juce::StringArray said; for (int i = 0; i < 400; ++i) { const auto l = quips::next (about); for (int back = 1; back <= juce::jmin (i, lines.size() / 2); ++back) fair = fair && said[i - back] != l; said.add (l); } for (const auto& l : lines) all = all && said.contains (l); }
+      check (fair && all, "he says everything, and doesn't repeat himself too soon"); }
     scratch.deleteRecursively();
     std::cout << failures << " failed" << std::endl; return failures;
 }
