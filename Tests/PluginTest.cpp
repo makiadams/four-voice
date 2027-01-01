@@ -171,6 +171,23 @@ int main (int argc, char** argv) {
           for (size_t i = 0; i < seen.size(); ++i) { if (! t.getLocalBounds().contains (seen[i]->getBounds())) { tidy = false; std::cout << seen[i]->getTitle() << " is outside\n"; } for (size_t j = 0; j < i; ++j) if (seen[i]->getBounds().intersects (seen[j]->getBounds())) { tidy = false; std::cout << seen[i]->getTitle() << " overlaps " << seen[j]->getTitle() << "\n"; } } }
       check (tidy, "nothing overlaps, whichever effect is open");
       check (p->state.state.getProperty ("effect") == juce::var (6), "the open effect is remembered"); t.show (5); t.command ("drive 0"); t.command ("drive mod 0");
+      // He reacts to notes: a nod as each one lands, and a look towards the voice that took it.
+      { auto wait = [] (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); }; bool jumps = true, leans = true, settles = true; juce::Array<int> voices;
+        for (int n : { 50, 55, 60, 65 }) { play (*p, { { 0, Midi::noteOn (1, n, loud) } }, 512); float top = 0; for (int i = 0; i < 8; ++i) { wait (15); top = juce::jmax (top, t.guy.nod); } jumps = jumps && top > 0.6f; wait (600);
+            const int v = p->synth.shared.lastVoice.load(); voices.addIfNotAlreadyThere (v); settles = settles && t.guy.nod == 0; leans = leans && t.guy.gaze == (v < 2 ? -1 : 1); if (n == 60) { play (*p, { { 0, Midi::noteOn (1, 62, loud) } }, 512); wait (45); shoot ("6-nod"); } }
+        check (jumps && settles, "he nods at every note and comes back up"); check (leans && voices.size() > 2, "he looks towards the voice that played");
+        auto neutral = [&t] { return t.guy.gaze == 0 && t.guy.drop == 0 && ! t.guy.asleep; };
+        play (*p, { { 0, Midi::allNotesOff (1) } }, 512); wait (150); bool rests = neutral(), looks = true;    // the host ends every note at once
+        play (*p, { { 0, Midi::noteOn (1, 57, loud) } }, 512); wait (600); looks = t.guy.gaze != 0; play (*p, { { 0, Midi::noteOff (1, 57) } }, 512); wait (150); rests = rests && neutral();
+        check (looks && rests, "he goes back to neutral, awake, when the keys are let go"); }
+      { bool still = true; int lit = 0; juce::Array<int> steps; for (int i = 0; i < 24; ++i) { t.guy.update (i < 4, i % 4, false); steps.addIfNotAlreadyThere (t.guy.drop); const auto shot = t.guy.createComponentSnapshot (t.guy.getLocalBounds(), true, 1.0f);
+            for (int y = 9; y < shot.getHeight(); ++y) for (int x = 6; x < shot.getWidth(); ++x) if (shot.getPixelAt (x, y).getFloatAlpha() > 0.5f) { ++lit; if (x % 3 == 2 || y % 3 == 2) still = false; } }
+        std::printf ("      grid: %d solid pixels, %d steps, %s\n", lit, steps.size(), still ? "none off it" : "some off it");
+        check (still && lit > 1000 && steps.size() == 3, "his dots stay on their grid while he nods"); }
+      if (argc > 1) for (const bool sleeping : { false, true }) {    // a close look at him awake and asleep
+          t.guy.update (false, -1, sleeping); auto file = shots.getChildFile (sleeping ? "7-asleep.png" : "7-awake.png"); file.deleteFile(); juce::FileOutputStream out (file);
+          juce::PNGImageFormat().writeImageToStream (t.guy.createComponentSnapshot (t.guy.getLocalBounds(), true, 5.0f), out);
+          if (! sleeping) { t.guy.shut = true; auto blink = shots.getChildFile ("7-blink.png"); blink.deleteFile(); juce::FileOutputStream shut (blink); juce::PNGImageFormat().writeImageToStream (t.guy.createComponentSnapshot (t.guy.getLocalBounds(), true, 5.0f), shut); } }
       // Use the menu the way a click does.
       auto pick = [&] (const char* text) { for (auto* row : t.menu.rows) if (row->text.trim() == text) { auto f = row->action; f(); juce::MessageManager::getInstance()->runDispatchLoopUntil (100); return; } };
       t.openMenu (false); pick ("06 pluck"); check (t.presets.current().name == "06 pluck" && ! t.menu.isVisible(), "picking a preset in the menu loads it");

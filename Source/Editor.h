@@ -354,36 +354,43 @@ struct Rings : juce::Component {
     }
 };
 
-// The little guy: a horned head, drawn dot by dot. He blinks, nods along while you play and dozes off when you don't.
+// The little guy: a horned head, drawn dot by dot. He nods at every note, looks towards the voice that
+// played it, and dozes off when you stop.
 // Click him to hush him.
 struct Guy : juce::Component {
     Desk& desk; std::function<void()> onClick;
-    bool asleep = false, shut = false; int nod = 0, gaze = 0, snore = 1;
+    bool asleep = false, shut = false; float nod = 0; int drop = 0, gaze = 0, snore = 1;
     explicit Guy (Desk& d) : desk (d) { setMouseCursor (juce::MouseCursor::PointingHandCursor); setTitle ("The guy. Click to mute or unmute him"); setMouseClickGrabsKeyboardFocus (false); }
     void mouseUp (const juce::MouseEvent& e) override { if (e.mouseWasClicked() && onClick) onClick(); }
-    void update (bool playing, bool sleeping) {
-        const auto t = juce::Time::getMillisecondCounter(); const auto s = (double) t;
-        const auto before = std::tie (asleep, shut, nod, gaze, snore); const auto was = std::make_tuple (asleep, shut, nod, gaze, snore);
-        asleep = sleeping; shut = sleeping || t % 3700 < 130;
-        nod = playing ? juce::roundToInt (std::abs (std::sin (s / 240)) * 3) : 0;
-        gaze = playing ? juce::roundToInt (std::sin (s / 500)) : 0;
+    // struck is true for a moment after each note: his head drops, then comes back up more slowly.
+    void update (bool struck, int voice, bool sleeping) {
+        const auto t = juce::Time::getMillisecondCounter();
+        const auto before = std::make_tuple (asleep, shut, drop, gaze, snore);
+        asleep = sleeping; shut = sleeping || (nod < 0.3f && t % 3700 < 130);
+        nod += struck ? 0.6f * (1 - nod) : -0.28f * nod; if (! struck && nod < 0.02f) nod = 0;
+        drop = juce::roundToInt (nod * 2);
+        gaze = sleeping || voice < 0 ? 0 : voice < 2 ? -1 : 1;
         snore = sleeping ? (int) (t / 700 % 3) + 1 : 1;
-        if (before != was) repaint();
+        if (before != std::make_tuple (asleep, shut, drop, gaze, snore)) repaint();
     }
-    // The left half and the middle; the right half mirrors it. # is him, e an eye, p a pupil.
+    // The left half and the middle; the right half mirrors it. # is him, e an eye, p a pupil, which hangs from the lid.
     static char dot (int x, int y) {
-        static const char* rows[] = { "..#........", ".##........", ".###.......", "#####......", "###########", "###########", "###########", "###e#######", "###eee#####",
-                                      "###eeeee###", "###eeeppe##", "####eeppe##", ".####eee###", ".##########", "..#########", "....#######", "......#####" };
+        static const char* rows[] = { "..#........", ".##........", ".###.......", "#####......", "###########", "###########", "###########", "##e########", "##eeepp####",
+                                      "##eeeppe###", "##eeeeeee##", "###eeeee###", ".##########", ".##########", "..#########", "....#######", "......#####" };
         return x < 0 || x > 20 || y < 0 || y > 16 ? '.' : rows[y][x > 10 ? 20 - x : x];
     }
-    static bool eye (int x, int y) { const char c = dot (x, y); return c == 'e' || c == 'p'; }
+    // His eyes when they're shut, asleep or blinking: narrow slits.
+    static bool resting (int x, int y) { const int c = x > 10 ? 20 - x : x; return (y == 8 && (c == 2 || c == 3)) || (y == 9 && c >= 4 && c <= 6) || (y == 10 && (c == 7 || c == 8)); }
     void paint (juce::Graphics& g) override {
         juce::RectangleList<float> dots;
-        for (int y = 0; y < 17; ++y) for (int x = 0; x < 21; ++x) {
-            if (dot (x, y) == '.') continue;
-            const int from = x - gaze;
-            const bool hole = eye (from, y) && (shut ? ! eye (from, y - 1) : dot (from, y) == 'e');
-            if (! hole) dots.addWithoutMerging ({ 6.0f + (float) x * 3, 9.0f + (float) (y * 3 - nod), 2.3f, 2.3f });
+        // He lives on a fixed grid, like a low-res screen: dots switch on and off but never slide. In a nod his face
+        // moves down whole rows, and the row under his eyes folds away so his chin moves less.
+        for (int y = 0; y < 17; ++y) {
+            if (drop > 0 && y == 13) continue;
+            const int row = y + (y < 13 ? drop : juce::jmax (0, drop - 1));
+            for (int x = 0; x < 21; ++x)
+                if (dot (x, y) != '.' && ! (shut ? resting (x - gaze, y) : dot (x - gaze, y) == 'e'))
+                    dots.addWithoutMerging ({ 6.0f + (float) x * 3, 9.0f + (float) row * 3, 2.3f, 2.3f });
         }
         g.setColour (asleep ? desk.mid() : desk.ink); g.fillRectList (dots);
         if (asleep) type::draw (g, juce::String::repeatedString ("z", snore), 28, 5, 12, 10);
@@ -549,7 +556,7 @@ struct Terminal : juce::Component, Desk, private juce::Timer {
     juce::String message, colourName;
     bool hushed = false; int frame = 0;
     juce::uint32 saidAt = 0, hideAt = 0, hintAt = 0, noteAt = 0, opened = 0, thoughtAt = 0;
-    int seenNotes = 0, seenLasers = 0; std::vector<juce::uint32> recentNotes;
+    int seenNotes = 0, seenLasers = 0;  std::vector<juce::uint32> recentNotes;
 
     static const std::vector<std::pair<juce::String, juce::uint32>>& colours() {
         static const std::vector<std::pair<juce::String, juce::uint32>> c { { "bone", 0xffdcd8cf }, { "amber", 0xffffb347 }, { "green", 0xff4ee07d },
@@ -573,7 +580,7 @@ struct Terminal : juce::Component, Desk, private juce::Timer {
         for (auto* b : { &kill, &undo, &random }) { x -= b->idealWidth(); place (*b, x, 11, b->idealWidth(), 20); x -= 10; }
         // Output
         boxes.push_back ({ { 14, 48, 972, 186 }, "output" });
-        place (rings, 24, 56, 952, 170); place (guy, 900, 54, 75, 64); addChildComponent (bubble);
+        place (rings, 24, 56, 952, 170); place (guy, 900, 54, 75, 72); addChildComponent (bubble);
         // Sound: everything that shapes the raw note, with a wave for each voice
         boxes.push_back ({ { 14, 252, 312, 232 }, "sound" });
         bar ("cutoff", "cutoff", Bar::big, 24, 264, 290);
@@ -819,7 +826,9 @@ struct Terminal : juce::Component, Desk, private juce::Timer {
     }
     void timerCallback() override {
         listen(); rings.update();
-        guy.update (rings.loudness > 0.02f || processor.held.load() > 0, now() - noteAt > 7000 && rings.loudness < 0.01f);
+        // With no keys down he looks straight ahead again. A very short note still gets its glance.
+        const bool playing = processor.held.load() > 0 || now() - noteAt < 250;
+        guy.update (seenNotes > 0 && now() - noteAt < 80, playing ? processor.synth.shared.lastVoice.load() : -1, now() - noteAt > 7000 && rings.loudness < 0.01f);
         float volume = 0, mod = 0;
         for (int v = 0; v < 4; ++v) { volume = juce::jmax (volume, processor.voice (v).envLevel.load()); mod = juce::jmax (mod, processor.voice (v).modLevel.load()); }
         for (auto [view, level] : { std::pair<EnvelopeView*, float> { &volumeEnvelope, volume }, { &modEnvelope, mod } })

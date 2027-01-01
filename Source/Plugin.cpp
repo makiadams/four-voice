@@ -135,6 +135,8 @@ struct Voice : juce::SynthesiserVoice {
         apply (env, envSet, 0); apply (modEnv, modSet, 4);
     }
     bool canPlaySound (juce::SynthesiserSound*) override { return true; }
+    // Held, by a key or the pedal. Not isKeyDown(): that stays true when the host ends every note at once.
+    bool sustaining() const { return isVoiceActive() && ! ended && endIn == 0; }
     void startNote (int note, float velocity, juce::SynthesiserSound*, int wheelPosition) override {
         leftover += last;
         goalHz = (float) juce::MidiMessage::getMidiNoteInHertz (note);
@@ -398,7 +400,7 @@ struct Processor : juce::AudioProcessor {
         }
         scopeWrite = w;
         int down = 0;
-        for (int v = 0; v < 4; ++v) { pans[(size_t) v] = rack.lanes[(size_t) v].pan; if (voice (v).isVoiceActive() && voice (v).isKeyDown()) ++down; }
+        for (int v = 0; v < 4; ++v) { pans[(size_t) v] = rack.lanes[(size_t) v].pan; if (voice (v).sustaining()) ++down; }
         held = down; lasers = rack.lasers;
         // Safety soft clip: only touches peaks above 0.8, so stacked feedback can't blast out.
         for (int c = 0; c < audio.getNumChannels(); ++c)
