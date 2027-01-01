@@ -451,6 +451,11 @@ struct PresetMenu : juce::Component {
         g.fillAll (paper); g.setColour (desk.ink); g.drawRect (getLocalBounds());
         if (naming) { g.setColour (desk.mid()); type::draw (g, "save this sound as", 10, 6); g.fillRect (10, 46, getWidth() - 110, 1); }
     }
+    // Runs once the click is over, because these actions rebuild or close the row that was clicked.
+    void later (std::function<void (PresetMenu&)> action) {
+        juce::Component::SafePointer<PresetMenu> safe (this);
+        juce::MessageManager::callAsync ([safe, action] { if (safe != nullptr) action (*safe); });
+    }
     void open (bool asName, int x, int y) {
         naming = asName; sure = {}; rows.clear();
         view.setVisible (! naming); name.setVisible (naming); confirm.setVisible (naming);
@@ -464,8 +469,8 @@ struct PresetMenu : juce::Component {
         auto add = [this] (const juce::String& text, bool heading) { auto* r = rows.add (new Row (*this)); r->text = text; r->heading = heading; list.addAndMakeVisible (r); return r; };
         auto item = [&] (const Presets::Item& i) {
             auto* r = add ((i == presets.current() ? "> " : "  ") + i.name, false);
-            r->action = [this, i] { juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<PresetMenu> (this), i] { if (safe) safe->onLoad (i); }); };
-            if (i.user) r->remove = [this, i] { juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<PresetMenu> (this), i] { if (safe) safe->onRemove (i); }); };
+            r->action = [this, i] { later ([i] (PresetMenu& m) { m.onLoad (i); }); };
+            if (i.user) r->remove = [this, i] { later ([i] (PresetMenu& m) { m.onRemove (i); }); };
         };
         add ("factory", true); bool any = false;
         for (const auto& i : presets.items) if (! i.user) item (i);
@@ -473,7 +478,7 @@ struct PresetMenu : juce::Component {
         for (const auto& i : presets.items) if (i.user) { item (i); any = true; }
         if (! any) add ("  nothing saved yet", true);
         add ({}, true);
-        add ("  save as new...", false)->action = [this, x, y] { juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<PresetMenu> (this), x, y] { if (safe) safe->open (true, x, y); }); };
+        add ("  save as new...", false)->action = [this, x, y] { later ([x, y] (PresetMenu& m) { m.open (true, x, y); }); };
         const int h = 19, total = rows.size() * h, visible = juce::jmin (total, 23 * h), w = 268;
         setBounds (x, y, w, visible + 12); view.setBounds (1, 6, w - 2, visible);
         list.setSize (w - 2 - (total > visible ? 6 : 0), total);

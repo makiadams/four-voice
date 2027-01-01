@@ -102,6 +102,10 @@ int main (int argc, char** argv) {
       bar->mouseDrag (event (117, true)); const bool still = std::abs (bar->value() - a) < 0.001f && std::abs (bar->mod()) < 0.001f;
       bar->mouseDrag (event (151, true)); const float m = bar->mod(), held = bar->value(); bar->mouseDrag (event (134, false)); const float b = bar->value(); bar->mouseUp (event (134, false));
       check (still && std::abs (a - 0.6f) < 0.002f && std::abs (m - 0.2f) < 0.002f && std::abs (held - a) < 0.001f && std::abs (b - 0.5f) < 0.002f && std::abs (bar->mod() - 0.2f) < 0.002f && t.modUsed, "Shift switches to mod and back mid-drag");
+      // Use the menu the way a click does.
+      auto pick = [&] (const char* text) { for (auto* row : t.menu.rows) if (row->text.trim() == text) { auto f = row->action; f(); juce::MessageManager::getInstance()->runDispatchLoopUntil (100); return; } };
+      t.openMenu (false); pick ("06 pluck"); check (t.presets.current().name == "06 pluck" && ! t.menu.isVisible(), "picking a preset in the menu loads it");
+      t.openMenu (false); pick ("save as new..."); check (t.menu.isVisible() && t.menu.naming, "save as new asks for a name"); t.closeMenu(); t.undo.onClick();
       t.openMenu (false); shoot ("3-menu"); t.openMenu (true); shoot ("4-save"); t.closeMenu();
       t.command ("chaos 90"); t.command ("bits 50"); t.command ("color ice"); window->setSize (700, 568); shoot ("5-small");
       int longest = 0; for (const auto& q : quips::all()) for (const auto& line : q.second) longest = juce::jmax (longest, line.length()); check (longest < 32, "every quip fits the bubble"); }
