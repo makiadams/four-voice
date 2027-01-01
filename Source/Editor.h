@@ -1,53 +1,86 @@
-// The Four Voice window, in an early-2010s web style. Drag the "Mod" pill onto any knob.
+// The Four Voice window, in an minimal black and white style. Drag the "Mod" pill onto any knob.
 #pragma once
 
 namespace look {
-    const juce::Colour page (0xffe9ebee), white (0xffffffff), line (0xffc4c9d1), text (0xff333333), dim (0xff6f7782),
-                       blue (0xff3b7dd8), blueTop (0xff6aaaf0), blueBottom (0xff2a62b8), orange (0xfff08a24);
-    inline void card (juce::Graphics& g, juce::Rectangle<int> b) {
-        const auto r = b.toFloat().reduced (1.5f);
-        g.setColour (juce::Colours::black.withAlpha (0.10f)); g.fillRoundedRectangle (r.translated (0, 1.5f), 6.0f);
-        g.setColour (white); g.fillRoundedRectangle (r, 6.0f);
-        g.setColour (line);  g.drawRoundedRectangle (r, 6.0f, 1.0f);
+    const juce::Colour page (0xff000000), white (0xffffffff), line (0xff262626), text (0xfff4f4f4), dim (0xff808080);
+    // Helvetica Neue ships with macOS; elsewhere fall back to the system sans-serif.
+    inline const juce::String& face() {
+        static const juce::String name = [] {
+            const auto installed = juce::Font::findAllTypefaceNames();
+            for (auto* wanted : { "Helvetica Neue", "Helvetica" })
+                if (installed.contains (wanted)) return juce::String (wanted);
+            return juce::Font::getDefaultSansSerifFontName();
+        }();
+        return name;
     }
-    inline void gloss (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour top, juce::Colour bottom, float corner) {
-        g.setGradientFill ({ top, 0, r.getY(), bottom, 0, r.getBottom(), false }); g.fillRoundedRectangle (r, corner);
-        g.setColour (juce::Colours::white.withAlpha (0.28f)); g.fillRoundedRectangle (r.reduced (1.5f).withHeight (r.getHeight() * 0.45f), corner);
-        g.setColour (bottom.darker (0.3f)); g.drawRoundedRectangle (r, corner, 1.0f);
+    inline juce::Font font (float size) { return juce::Font (juce::FontOptions (face(), size, juce::Font::plain)); }
+    inline juce::Font spaced (float size) { return font (size).withExtraKerningFactor (0.18f); }
+    inline void card (juce::Graphics& g, juce::Rectangle<int> b) {
+        g.setColour (line); g.drawRect (b, 1);
     }
 }
 
 struct Style : juce::LookAndFeel_V4 {
-    void drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour&, bool over, bool down) override {
-        const bool lit = b.getToggleState() || ! b.getClickingTogglesState();
-        auto top = lit ? look::blueTop : look::white, bottom = lit ? look::blueBottom : juce::Colour (0xffd5d9df);
-        if (over) top = top.brighter (0.15f);
-        if (down) std::swap (top, bottom);
-        look::gloss (g, b.getLocalBounds().toFloat().reduced (1), top, bottom, 8.0f);
+    juce::Font getLabelFont (juce::Label& l) override { return look::font (l.getFont().getHeight()); }
+    void drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour&, bool over, bool) override {
+        const auto r = b.getLocalBounds().toFloat().reduced (0.5f);
+        if (b.getToggleState()) { g.setColour (look::white); g.fillRect (r); return; }
+        g.setColour (over ? look::dim : look::line.brighter (0.3f)); g.drawRect (r, 1.0f);
     }
     void drawButtonText (juce::Graphics& g, juce::TextButton& b, bool, bool) override {
-        const bool lit = b.getToggleState() || ! b.getClickingTogglesState();
-        g.setColour (lit ? look::white : look::text);
-        g.setFont (juce::FontOptions (14.0f, juce::Font::bold));
-        g.drawText (b.getButtonText(), b.getLocalBounds(), juce::Justification::centred);
+        g.setColour (b.getToggleState() ? look::page : look::text);
+        g.setFont (look::spaced (11.0f));
+        g.drawText (b.getButtonText().toUpperCase(), b.getLocalBounds(), juce::Justification::centred);
     }
     void drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float from, float to, juce::Slider&) override {
-        const float size = (float) juce::jmin (w, h) - 8.0f, radius = size * 0.5f;
+        const float radius = (float) juce::jmin (w, h) * 0.5f - 5.0f;
         const juce::Point<float> c ((float) x + (float) w * 0.5f, (float) y + (float) h * 0.5f);
-        const auto face = juce::Rectangle<float> (size, size).withCentre (c);
         const float angle = from + pos * (to - from);
-        juce::Path arc; arc.addCentredArc (c.x, c.y, radius + 2, radius + 2, 0, from, angle, true);
-        g.setColour (look::blue); g.strokePath (arc, juce::PathStrokeType (3.0f));
-        look::gloss (g, face.reduced (3), look::white, juce::Colour (0xffc9ced6), radius);
-        g.setColour (look::text); g.drawLine ({ c.getPointOnCircumference (radius * 0.25f, angle), c.getPointOnCircumference (radius - 6, angle) }, 3.0f);
+        juce::Path track, arc;
+        track.addCentredArc (c.x, c.y, radius, radius, 0, from, to, true);
+        arc.addCentredArc (c.x, c.y, radius, radius, 0, from, angle, true);
+        g.setColour (look::line); g.strokePath (track, juce::PathStrokeType (1.5f));
+        g.setColour (look::white); g.strokePath (arc, juce::PathStrokeType (1.5f));
+        g.drawLine ({ c.getPointOnCircumference (radius * 0.55f, angle), c.getPointOnCircumference (radius, angle) }, 1.5f);
     }
     void drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float, float,
                            juce::Slider::SliderStyle, juce::Slider&) override {
         const float cy = (float) y + (float) h * 0.5f, cx = (float) x + (float) w * 0.5f;
-        g.setColour (look::page); g.fillRoundedRectangle ((float) x, cy - 3, (float) w, 6, 3);
-        g.setColour (look::orange);
-        g.fillRect (juce::jmin (cx, pos), cy - 3, std::abs (pos - cx), 6.0f);
-        g.fillEllipse (pos - 5, cy - 5, 10, 10);
+        g.setColour (look::line); g.fillRect ((float) x, cy, (float) w, 1.0f);
+        g.setColour (look::white);
+        g.fillRect (juce::jmin (cx, pos), cy - 0.5f, std::abs (pos - cx), 2.0f);
+        g.fillEllipse (pos - 3.5f, cy - 3.5f, 7, 7);
+    }
+};
+
+// A live trace of the output. It starts on a rising zero crossing so the wave holds still.
+struct Scope : juce::Component, private juce::Timer {
+    Processor& processor;
+    float gain = 4.0f;
+    explicit Scope (Processor& p) : processor (p) { startTimerHz (30); }
+    void timerCallback() override { repaint(); }
+    void paint (juce::Graphics& g) override {
+        constexpr int size = Processor::scopeSize, shown = 1024;
+        std::array<float, size> data;
+        const int w = processor.scopeWrite.load();
+        float peak = 0.0f;
+        for (int i = 0; i < size; ++i) {
+            data[(size_t) i] = processor.scope[(size_t) ((w + i) % size)].load (std::memory_order_relaxed);
+            peak = juce::jmax (peak, std::abs (data[(size_t) i]));
+        }
+        int start = size - shown;
+        for (int i = size - shown; i > size - 2 * shown; --i)
+            if (data[(size_t) i - 1] <= 0.0f && data[(size_t) i] > 0.0f) { start = i; break; }
+        gain += 0.15f * (juce::jmin (12.0f, 0.9f / juce::jmax (peak, 0.001f)) - gain);
+        const auto r = getLocalBounds().toFloat();
+        juce::Path wave;
+        for (int i = 0; i < shown; ++i) {
+            const float x = r.getX() + r.getWidth() * (float) i / (float) (shown - 1);
+            const float y = r.getCentreY() - juce::jlimit (-1.0f, 1.0f, data[(size_t) (start + i)] * gain) * r.getHeight() * 0.46f;
+            if (i == 0) wave.startNewSubPath (x, y); else wave.lineTo (x, y);
+        }
+        g.setColour (look::white.withAlpha (0.12f)); g.strokePath (wave, juce::PathStrokeType (5.0f));
+        g.setColour (look::white); g.strokePath (wave, juce::PathStrokeType (1.2f));
     }
 };
 
@@ -83,7 +116,7 @@ struct Knob : juce::Component, juce::DragAndDropTarget {
         main.setBounds (r);
     }
     void paintOverChildren (juce::Graphics& g) override {
-        if (hover) { g.setColour (look::orange); g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (2), 8.0f, 2.0f); }
+        if (hover) { g.setColour (look::white); g.drawRect (getLocalBounds().reduced (2), 1); }
     }
     bool isInterestedInDragSource (const SourceDetails& d) override { return d.description == "mod"; }
     void itemDragEnter (const SourceDetails&) override { hover = true; repaint(); }
@@ -168,9 +201,9 @@ struct EnvelopeView : juce::Component {
 struct ModTag : juce::Component {
     ModTag() { setMouseCursor (juce::MouseCursor::DraggingHandCursor); }
     void paint (juce::Graphics& g) override {
-        look::gloss (g, getLocalBounds().toFloat().reduced (1), look::orange.brighter (0.4f), look::orange.darker (0.1f), 11.0f);
-        g.setColour (look::white); g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
-        g.drawText ("Mod: drag me", getLocalBounds(), juce::Justification::centred);
+        g.setColour (look::dim); g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (0.5f), 10.0f, 1.0f);
+        g.setColour (look::text); g.setFont (look::spaced (10.0f));
+        g.drawText ("DRAG MOD", getLocalBounds(), juce::Justification::centred);
     }
     void mouseDrag (const juce::MouseEvent&) override {
         if (auto* c = juce::DragAndDropContainer::findParentDragContainerFor (this))
@@ -184,7 +217,7 @@ struct SynthPage : juce::Component {
 
     explicit SynthPage (juce::AudioProcessorValueTreeState& s)
         : volume (s, ids::vol, "Volume"), cutoff (s, ids::cutoff, "Cutoff"), spread (s, ids::spread, "Spread"),
-          pd (s, ids::pd, "Phase distortion"), amp (s, 0, look::blue, "Volume envelope"), mod (s, 4, look::orange, "Mod envelope") {
+          pd (s, ids::pd, "Phase distortion"), amp (s, 0, look::white, "Volume envelope"), mod (s, 4, look::dim, "Mod envelope") {
         for (auto* c : std::initializer_list<juce::Component*> { &volume, &cutoff, &spread, &pd, &amp, &mod }) addAndMakeVisible (c);
     }
     juce::Rectangle<int> top() const { return getLocalBounds().removeFromTop (160); }
@@ -220,8 +253,8 @@ struct EffectCard : juce::Component {
     }
     void paint (juce::Graphics& g) override {
         look::card (g, getLocalBounds());
-        g.setColour (look::blueBottom); g.setFont (juce::FontOptions (16.0f, juce::Font::bold));
-        g.drawText (title, getLocalBounds().reduced (12, 8).removeFromTop (22), juce::Justification::centredLeft);
+        g.setColour (look::text); g.setFont (look::spaced (12.0f));
+        g.drawText (title.toUpperCase(), getLocalBounds().reduced (12, 8).removeFromTop (22), juce::Justification::centredLeft);
     }
     void resized() override {
         auto r = getLocalBounds().reduced (10);
@@ -255,21 +288,22 @@ struct Editor : juce::AudioProcessorEditor, juce::DragAndDropContainer, private 
     Style style;
     Processor& processor;
     juce::TextButton synthTab { "Synth" }, fxTab { "Effects" }, random { "Randomise" };
+    Scope scope;
     SynthPage synthPage;
     EffectsPage effectsPage;
     ModTag tag;
     juce::TooltipWindow tips { this };
     int shownVoice = 0;
 
-    explicit Editor (Processor& p) : juce::AudioProcessorEditor (p), processor (p), synthPage (p.state), effectsPage (p.state) {
+    explicit Editor (Processor& p) : juce::AudioProcessorEditor (p), processor (p), scope (p), synthPage (p.state), effectsPage (p.state) {
         style.setColour (juce::Label::textColourId, look::text);
         style.setColour (juce::Slider::textBoxTextColourId, look::dim);
         setLookAndFeel (&style);
         for (auto* b : { &synthTab, &fxTab }) { b->setClickingTogglesState (true); b->setRadioGroupId (1); addAndMakeVisible (b); }
         synthTab.onClick = fxTab.onClick = [this] { synthPage.setVisible (synthTab.getToggleState()); effectsPage.setVisible (fxTab.getToggleState()); };
         random.onClick = [this] { randomise(); };
-        addAndMakeVisible (random); addChildComponent (synthPage); addChildComponent (effectsPage); addAndMakeVisible (tag);
-        setSize (660, 570);
+        addAndMakeVisible (scope); addAndMakeVisible (random); addChildComponent (synthPage); addChildComponent (effectsPage); addAndMakeVisible (tag);
+        setSize (660, 670);
         synthTab.setToggleState (true, juce::sendNotificationSync);
         startTimerHz (15);
     }
@@ -305,13 +339,12 @@ struct Editor : juce::AudioProcessorEditor, juce::DragAndDropContainer, private 
     }
     void paint (juce::Graphics& g) override {
         g.fillAll (look::page);
-        g.setGradientFill ({ look::blueTop, 0, 0, look::blueBottom, 0, 44, false }); g.fillRect (0, 0, getWidth(), 44);
-        g.setColour (look::blueBottom.darker (0.3f)); g.fillRect (0, 44, getWidth(), 1);
-        g.setColour (look::white); g.setFont (juce::FontOptions (22.0f, juce::Font::bold));
-        g.drawText ("four voice", 14, 0, 200, 44, juce::Justification::centredLeft);
-        g.setFont (juce::FontOptions (12.0f));
-        g.drawText (shownVoice == 0 ? juce::String ("play something") : "voice " + juce::String (shownVoice) + " just played",
+        g.setColour (look::text); g.setFont (look::spaced (17.0f));
+        g.drawText ("FOUR VOICE", 14, 0, 240, 44, juce::Justification::centredLeft);
+        g.setColour (look::dim); g.setFont (look::spaced (10.0f));
+        g.drawText (shownVoice == 0 ? juce::String ("PLAY SOMETHING") : "VOICE " + juce::String (shownVoice),
                     getWidth() - 214, 0, 200, 44, juce::Justification::centredRight);
+        g.setColour (look::line); g.fillRect (14, 44, getWidth() - 28, 1);
     }
     void resized() override {
         auto r = getLocalBounds().withTrimmedTop (45).reduced (12, 10);
@@ -320,6 +353,8 @@ struct Editor : juce::AudioProcessorEditor, juce::DragAndDropContainer, private 
         fxTab.setBounds (bar.removeFromLeft (100));
         random.setBounds (bar.removeFromRight (130));   bar.removeFromRight (10);
         tag.setBounds (bar.removeFromRight (120).reduced (0, 4));
+        r.removeFromTop (10);
+        scope.setBounds (r.removeFromTop (90));
         r.removeFromTop (10);
         synthPage.setBounds (r); effectsPage.setBounds (r);
     }

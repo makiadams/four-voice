@@ -180,6 +180,10 @@ struct Processor : juce::AudioProcessor {
     juce::AudioProcessorValueTreeState state;
     CyclingSynth synth;
     std::atomic<int> lastVoice { 0 };
+    // Recent output for the visualiser: written by the audio thread, read by the window.
+    static constexpr int scopeSize = 4096;
+    std::array<std::atomic<float>, scopeSize> scope {};
+    std::atomic<int> scopeWrite { 0 };
 
     static juce::AudioProcessorValueTreeState::ParameterLayout layout() {
         juce::AudioProcessorValueTreeState::ParameterLayout l;
@@ -231,6 +235,12 @@ struct Processor : juce::AudioProcessor {
         for (int c = 0; c < audio.getNumChannels(); ++c)
             for (auto* x = audio.getWritePointer (c), *end = x + num; x != end; ++x)
                 if (std::abs (*x) > 0.8f) *x = std::copysign (0.8f + 0.18f * std::tanh ((std::abs (*x) - 0.8f) / 0.18f), *x);
+        int w = scopeWrite.load();
+        for (int i = 0; i < num; ++i) {
+            scope[(size_t) w].store (0.5f * (audio.getSample (0, i) + audio.getSample (1, i)), std::memory_order_relaxed);
+            w = (w + 1) % scopeSize;
+        }
+        scopeWrite = w;
     }
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
