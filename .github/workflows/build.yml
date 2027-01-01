@@ -9,7 +9,7 @@ jobs:
       - run: cmake --build build --config Release -j 4
       - run: |
           cd build/FourVoice_artefacts/Release
-          codesign --force --deep -s - "VST3/Four Voice v05.vst3" "AU/Four Voice v05.component"
+          codesign --force --deep -s - "VST3/Four Voice v06.vst3" "AU/Four Voice v06.component"
           zip -qry ../../../FourVoice-mac.zip VST3 AU Standalone
       - uses: actions/upload-artifact@v4
         with: { name: FourVoice-mac, path: FourVoice-mac.zip }
