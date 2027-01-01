@@ -1,0 +1,47 @@
+FOUR VOICE v06 (test version)
+A four-voice synth for 64-bit Windows 10 or 11. VST3 only.
+
+
+INSTALL
+
+1. Close your music app.
+
+2. Right-click the zip, choose Extract All, and open the extracted folder.
+
+3. Copy the whole "Four Voice v06.vst3" folder into:
+      C:\Program Files\Common Files\VST3
+   Windows will ask for permission. Create the VST3 folder if it's missing.
+
+4. Open your music app and rescan plugins if it doesn't show up. It's an
+   instrument, listed under "yourcompany".
+   In Ableton: Settings > Plug-Ins, and turn on the VST3 system folders.
+
+This test version isn't signed, so Windows or your antivirus may warn you
+about it. Only carry on if you got the zip directly from someone you trust.
+
+
+THINGS TO TRY
+
+- Drag any bar. Hold Shift while dragging to set how much the mod envelope
+  moves it.
+- Play a chord, then turn up spread and drift and watch the rings.
+- Chaos above 85% has lasers.
+- Click [randomise] until something good happens, then [save] it.
+- Click the box at the bottom to type commands, like: shimmer 80
+- Click the little guy if he talks too much.
+
+Start with your volume low. Some settings get loud.
+
+
+FOUND A BUG?
+
+This is the first Windows version, so please look out for: the window
+looking wrong, resizing, and your computer keyboard not playing notes after
+you click the plugin. Say what you were doing and which music app and
+Windows version you use, and send a screenshot if you can see it.
+
+
+REMOVE IT
+
+Delete the folder you copied in step 3. To remove saved presets too, paste
+%APPDATA% into File Explorer's address bar and delete "Four Voice v06".

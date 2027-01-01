@@ -1,4 +1,4 @@
-name: Build Mac plugin
+name: Build plugin
 on: [push, workflow_dispatch]
 jobs:
   mac:
@@ -13,3 +13,32 @@ jobs:
           zip -qry ../../../FourVoice-mac.zip VST3 AU Standalone
       - uses: actions/upload-artifact@v4
         with: { name: FourVoice-mac, path: FourVoice-mac.zip }
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -B build -A x64 -DFOURVOICE_TESTS=ON
+      - run: cmake --build build --config Release --parallel 4 --target FourVoice_VST3 FourVoiceTests EngineTest
+      - name: Test the sound, presets and window
+        shell: bash
+        run: |
+          mkdir -p shots
+          engine=0; plugin=0
+          "$(find build -name EngineTest.exe | head -1)" || engine=$?
+          "$(find build -name FourVoiceTests.exe | head -1)" "$(cygpath -w "$PWD/shots")" || plugin=$?
+          test $engine -eq 0 && test $plugin -eq 0
+      - name: Package
+        shell: bash
+        run: |
+          mkdir -p "pack/Four Voice v06"
+          cp -r "build/FourVoice_artefacts/Release/VST3/Four Voice v06.vst3" "pack/Four Voice v06/"
+          cp "Packaging/READ ME FIRST (Windows).txt" "pack/Four Voice v06/READ ME FIRST.txt"
+          find pack -type f
+          "$(find build -name juce_vst3_helper.exe | head -1)" -create -version 0.6.0 -path "$(cygpath -w "$PWD/pack/Four Voice v06/Four Voice v06.vst3")"
+      - uses: actions/upload-artifact@v4
+        with: { name: Four-Voice-v06-Windows, path: pack }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: windows-screenshots, path: shots }

@@ -1,4 +1,5 @@
-// Factory sounds, and the user's own, kept as one small file each in ~/Library/Audio/Presets/Four Voice v06.
+// Factory sounds, and the user's own, kept as one small file each in ~/Library/Audio/Presets/Four Voice v06
+// (Windows: %APPDATA%\Four Voice v06).
 #pragma once
 #include <map>
 
@@ -18,7 +19,11 @@ struct Presets {
 
     // Tests point this somewhere else.
     static juce::File& folder() {
+       #if JUCE_MAC
         static juce::File f = juce::File::getSpecialLocation (juce::File::userHomeDirectory).getChildFile ("Library/Audio/Presets/Four Voice v06");
+       #else
+        static juce::File f = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("Four Voice v06");
+       #endif
         return f;
     }
     static juce::String tidy (const juce::String& name) {

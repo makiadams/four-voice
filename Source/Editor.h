@@ -24,8 +24,15 @@ struct Desk {
 
 namespace type {
     inline juce::Font font (float size = 13.0f) {
-        static const juce::String face = juce::Font::findAllTypefaceNames().contains ("Menlo") ? "Menlo" : juce::Font::getDefaultMonospacedFontName();
-        return juce::Font (juce::FontOptions().withName (face).withStyle ("Regular").withPointHeight (size));
+        static const juce::String face = [] {
+            const auto installed = juce::Font::findAllTypefaceNames();
+            for (auto* name : { "Menlo", "Consolas" }) if (installed.contains (name)) return juce::String (name);
+            return juce::Font::getDefaultMonospacedFontName();
+        }();
+        auto make = [] (float points) { return juce::Font (juce::FontOptions().withName (face).withStyle ("Regular").withPointHeight (points)); };
+        // The layout is drawn for Menlo, so other fonts are scaled until their characters are as wide.
+        static const float scale = face == "Menlo" ? 1.0f : juce::jlimit (0.8f, 1.25f, 60.2f / juce::jmax (1.0f, juce::GlyphArrangement::getStringWidth (make (100.0f), "0")));
+        return make (size * scale);
     }
     inline float width (float size = 13.0f) { return juce::GlyphArrangement::getStringWidth (font (size), "0000000000") / 10.0f; }
     inline void draw (juce::Graphics& g, const juce::String& text, float x, float y, float h = 18.0f, float size = 13.0f) {
