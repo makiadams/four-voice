@@ -382,12 +382,21 @@ struct ModTag : juce::Component {
     }
 };
 
-// One-line text input in the terminal's own style.
+// One-line text input in the terminal's own style. It only accepts the keyboard once it has been clicked (or opened
+// for naming a preset) and gives it straight back, so the host's musical typing keeps working.
 struct Input : juce::TextEditor {
     Input() {
         setFont (type::font()); setBorder ({}); setIndents (0, 1); setScrollbarsShown (false);
         setSelectAllWhenFocused (false); setEscapeAndReturnKeysConsumed (true);
+        setWantsKeyboardFocus (false);
     }
+    void listen (bool on) {
+        setWantsKeyboardFocus (on);
+        if (on && isShowing()) grabKeyboardFocus();
+        if (! on && hasKeyboardFocus (true)) juce::Component::unfocusAllComponents();
+    }
+    void mouseDown (const juce::MouseEvent& e) override { listen (true); juce::TextEditor::mouseDown (e); }
+    void focusLost (FocusChangeType cause) override { juce::TextEditor::focusLost (cause); setWantsKeyboardFocus (false); }
     void ink (Desk& d, const juce::String& hint) {
         setColour (backgroundColourId, juce::Colours::transparentBlack); setColour (outlineColourId, juce::Colours::transparentBlack);
         setColour (focusedOutlineColourId, juce::Colours::transparentBlack); setColour (shadowColourId, juce::Colours::transparentBlack);
@@ -424,7 +433,7 @@ struct PresetMenu : juce::Component {
     Input name; TextButton confirm { desk, "[save]" }; juce::String sure; bool naming = false;
 
     PresetMenu (Desk& d, Presets& p) : desk (d), presets (p) {
-        view.setViewedComponent (&list, false); view.setScrollBarsShown (true, false); view.setScrollBarThickness (6);
+        view.setViewedComponent (&list, false); view.setScrollBarsShown (true, false); view.setScrollBarThickness (6); view.setWantsKeyboardFocus (false);
         addAndMakeVisible (view); addChildComponent (name); addChildComponent (confirm);
         name.setInputRestrictions (18);
         name.onTextChange = [this] { sure = {}; confirm.setButtonText ("[save]"); };
@@ -441,7 +450,7 @@ struct PresetMenu : juce::Component {
         if (naming) {
             setBounds (x, y, 268, 56); name.setBounds (10, 26, 158, 19); confirm.setBounds (184, 26, 76, 18); confirm.setButtonText ("[save]");
             const auto c = presets.current(); name.setText (c.user ? c.name : juce::String(), false); name.ink (desk, "name");
-            setVisible (true); if (isShowing()) name.grabKeyboardFocus(); name.selectAll();
+            setVisible (true); name.listen (true); name.selectAll();
             return;
         }
         presets.refresh();
@@ -485,6 +494,7 @@ struct Terminal : juce::Component, Desk, private juce::Timer {
     Input prompt; PresetMenu menu { *this, presets };
     struct Shade : juce::Component { std::function<void()> onClick; void mouseDown (const juce::MouseEvent&) override { onClick(); } } shade;
 
+    struct Clicks : juce::MouseListener { Terminal& t; explicit Clicks (Terminal& o) : t (o) {} void mouseDown (const juce::MouseEvent& e) override { t.clickedOn (e.eventComponent); } } clicks { *this };
     struct Box { juce::Rectangle<int> area; juce::String title; };
     std::vector<Box> boxes;
     juce::String message, colourName, lastQuip;
@@ -552,8 +562,8 @@ struct Terminal : juce::Component, Desk, private juce::Timer {
         toggle (sync, "sync", [time] (float v) { time->repaint(); return juce::String ("sync: ") + (v > 0.5f ? "on" : "off"); }, 2);
         // Prompt
         place (prompt, 120, 782, 860, 20); prompt.setTitle ("Command");
-        prompt.onReturnKey = [this] { const auto t = prompt.getText().trim(); prompt.clear(); command (t); };
-        prompt.onEscapeKey = [this] { prompt.clear(); unfocusAllComponents(); };
+        prompt.onReturnKey = [this] { const auto t = prompt.getText().trim(); prompt.clear(); prompt.listen (false); command (t); };
+        prompt.onEscapeKey = [this] { prompt.clear(); prompt.listen (false); };
         // Menu, above everything
         addChildComponent (shade); shade.setBounds (getLocalBounds()); addChildComponent (menu);
         shade.onClick = menu.onClose = [this] { closeMenu(); };
@@ -580,7 +590,13 @@ struct Terminal : juce::Component, Desk, private juce::Timer {
         auto stored = processor.state.state["color"].toString(); if (stored.isEmpty()) stored = setting ("color");
         setColour (stored.isEmpty() ? juce::Colour (colours()[0].second) : juce::Colour::fromString (stored), false);
         log ("ready. play something"); label(); say ("hello", 0);
-        startTimerHz (30);
+        addMouseListener (&clicks, true); startTimerHz (30);
+    }
+
+    ~Terminal() override { removeMouseListener (&clicks); }
+    // Clicking anything else hands the keyboard back.
+    void clickedOn (const juce::Component* c) {
+        for (auto* input : { &prompt, &menu.name }) if (c != input && ! input->isParentOf (c)) input->listen (false);
     }
 
     void toggle (TextButton& b, const juce::String& id, std::function<juce::String (float)> text, int steps) {
@@ -634,7 +650,7 @@ struct Terminal : juce::Component, Desk, private juce::Timer {
         if (preset.getButtonText() != t) preset.setButtonText (t);
     }
     void openMenu (bool naming) { shade.setVisible (true); menu.open (naming, preset.getX(), preset.getBottom() + 1); }
-    void closeMenu() { menu.setVisible (false); shade.setVisible (false); }
+    void closeMenu() { menu.name.listen (false); menu.setVisible (false); shade.setVisible (false); }
     void load (const Presets::Item& i) {
         processor.remember();
         if (presets.load (i)) { log ("loaded " + i.name); say ("preset"); } else { processor.history.pop_back(); log ("couldn't read " + i.name); }

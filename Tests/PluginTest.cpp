@@ -82,6 +82,13 @@ int main (int argc, char** argv) {
           auto file = shots.getChildFile (juce::String (name) + ".png"); file.deleteFile(); juce::FileOutputStream out (file);
           juce::PNGImageFormat().writeImageToStream (window->createComponentSnapshot (window->getLocalBounds(), true, 1.5f), out);
       };
+      // The host's musical typing only works while nothing here holds the keyboard.
+      auto taker = [&] { auto order = window->createKeyboardFocusTraverser(); return order->getDefaultComponent (window.get()); };
+      check (taker() == nullptr, "clicking the window doesn't take the keyboard");
+      t.openMenu (false); check (taker() == nullptr, "nor does the preset menu"); t.closeMenu();
+      t.openMenu (true); check (taker() == &t.menu.name, "naming a preset does"); t.closeMenu(); check (taker() == nullptr, "until it closes");
+      t.prompt.listen (true); check (taker() == &t.prompt, "clicking the prompt does"); t.prompt.setText ("volume 80"); t.prompt.onReturnKey(); check (taker() == nullptr, "until Return");
+      t.prompt.listen (true); t.clickedOn (t.findBar ("cutoff")); check (taker() == nullptr, "or a click anywhere else");
       play (*p, { { 0, Midi::noteOn (1, 45, loud) }, { 20, Midi::noteOn (1, 52, loud) }, { 40, Midi::noteOn (1, 57, loud) }, { 60, Midi::noteOn (1, 64, loud) } }, 4096); shoot ("1-init");
       auto value = [&] (const char* id) { return p->state.getParameter (id)->getValue(); };
       t.command ("color amber"); t.command ("spread 100"); t.command ("shimmer 80"); t.command ("cutoff 800"); t.command ("cutoff mod 30"); t.command ("mod decay 300"); t.command ("echo mix 40"); t.command ("speed 20"); t.command ("flanger 60"); t.command ("sync");
