@@ -105,7 +105,7 @@ inline const std::map<juce::String, juce::StringArray>& all() {
             "rubber soul. other kind" } },
         { "material", { "tink", "what am i made of", "hit it with a wrench. science", "scrapyard gamelan", "new alloy, who dis",
             "forged in a microwave", "i knocked. it knocked back" } },
-        { "smear", { "stay a while", "it won't let go", "time, but spread on toast", "a ghost of a note", "paused the moment. kept it",
+        { "blur", { "time, but spread on toast", "a ghost of a note", "smudged. with intent", "i can't feel my edges",
             "wet paint on spacetime", "it's not over. it's ambient" } },
         { "strum", { "one at a time, please", "queue forming on the left", "orderly chord evacuation", "falling down the stairs, nicely",
             "dominoes, but polite" } },

@@ -1,6 +1,6 @@
 // Per-voice effects, in plain C++ so they can be tested without a plugin host.
 // Per voice: dry -> chaos ring mod -> drive/fold -> crush -> chorus -> flanger -> grains -> stutter/laser
-//            -> echo (cross-fed) -> space (shimmer) -> pan.
+//            -> echo (cross-fed) -> space (shimmer) -> pan -> EQ.
 // Each voice is a middle signal plus a side one. Width only ever adds to the side, so it vanishes in mono and
 // leaves the middle exactly as it was.
 #pragma once
@@ -9,10 +9,11 @@
 #include <cmath>
 #include <cstdint>
 #include <vector>
+#include "Eq.h"
 
 namespace engine {
 
-enum Fx { driveFx, crushFx, grainFx, echoFx, spaceFx, chorusFx, flangerFx, effects };
+enum Fx { driveFx, crushFx, grainFx, echoFx, spaceFx, chorusFx, flangerFx, eqFx, effects };
 constexpr float twoPi = 6.2831853f;
 
 struct Controls {
@@ -22,7 +23,8 @@ struct Controls {
     float gMix = 0, gSize = 0.3f, gScatter = 0.3f, gPitch = 0.5f, gSpray = 0;
     float dTime = 0.3f, dFeed = 0.4f, dMix = 0, dCross = 0.5f;
     float rSize = 0.6f, rMix = 0, shimmer = 0;
-    float on[effects] = { 1, 1, 1, 1, 1, 1, 1 };
+    float on[effects] = { 1, 1, 1, 1, 1, 1, 1, 1 };
+    bool tuned = false;      // the echo follows the note
 };
 
 inline float clamp (float x, float lo = 0.0f, float hi = 1.0f) { return std::min (std::max (x, lo), hi); }
@@ -45,6 +47,14 @@ struct Line {
         int i = write - whole; if (i < 0) i += n;
         const int j = i == 0 ? n - 1 : i - 1;
         return data[(size_t) i] * (1.0f - f) + data[(size_t) j] * f;
+    }
+    // Keeps its highs when the same sound goes round thousands of times.
+    float readClean (float delay) const {
+        const int n = (int) data.size(); const float d = clamp (delay, 3.0f, (float) n - 4.0f);
+        const int whole = (int) d; const float f = d - (float) whole;
+        auto at = [&] (int k) { int i = write - whole - k; if (i < 0) i += n; return data[(size_t) (i >= n ? i - n : i)]; };
+        const float a = at (-1), b = at (0), c = at (1), e = at (2);
+        return a * (-f * (f - 1) * (f - 2) / 6) + b * ((f + 1) * (f - 1) * (f - 2) / 2) + c * (-(f + 1) * f * (f - 2) / 2) + e * ((f + 1) * f * (f - 1) / 6);
     }
 };
 
@@ -86,7 +96,7 @@ struct Lane {
     float held = 0, holdCount = 0, spawn = 0;
     float chorusPhase = 0, flangerPhase = 0;
     // Echo: a slow glide for the knob, a crossfade between two scales for chaos jumps.
-    float echoTime = 0.3f, scaleA = 1, scaleB = 1, scaleFade = 1;
+    float echoTime = 0.3f, echoLow = 0, scaleA = 1, scaleB = 1, scaleFade = 1;
     float shimmerBack = 0, shiftPhase = 0, shiftLow = 0, shiftTone = 0;
     // Drift: a smooth curve through four random points.
     float drift[4] {}, driftPhase = 0, driftNow = 0;
@@ -95,12 +105,13 @@ struct Lane {
     bool reverse = false, octave = false, pending = false;
     int stutterAt = 0, stutterLength = 1, stutterFor = 0, laserAt = -1;
     float pan = 0.5f;
+    eq::Eq eq;
 
     void clear() {
         for (auto* l : { &grainLine, &echoLine, &shiftLine, &chorusLine, &flangerLine, &grainSide, &echoSide }) l->clear();
         left.clear(); right.clear();
         for (auto& g : grains) g = Grain();
-        held = shimmerBack = shiftLow = shiftTone = stutterMix = laserMix = 0;
+        eq.clear(); echoLow = held = shimmerBack = shiftLow = shiftTone = stutterMix = laserMix = 0;
         stutterFor = 0; laserAt = -1; pending = false;
     }
 };
@@ -178,13 +189,15 @@ struct Rack {
         float echo[4], echoWide[4];
         for (int v = 0; v < 4; ++v) {
             auto& l = lanes[(size_t) v];
-            l.echoTime += clamp (0.0008f * (c[v].dTime - l.echoTime), -0.3f / sr, 0.3f / sr);
+            l.echoTime += clamp ((c[v].tuned ? 0.004f : 0.0008f) * (c[v].dTime - l.echoTime), -0.3f / sr, 0.3f / sr);
             if (l.scaleFade < 1.0f) { l.scaleFade = std::min (1.0f, l.scaleFade + 1.0f / (sr * 0.04f)); if (l.scaleFade >= 1.0f) l.scaleA = l.scaleB; }
-            echo[v] = l.echoLine.read (l.echoTime * l.scaleA * sr);
-            echoWide[v] = l.echoSide.read (l.echoTime * l.scaleA * sr);
+            const bool metal = l.echoTime < 0.0199f;      // short enough to ring as a pitch
+            auto tap = [&] (const Line& line, float scale) { const float d = l.echoTime * scale * sr; return metal ? line.readClean (d) : line.read (d); };
+            echo[v] = tap (l.echoLine, l.scaleA);
+            echoWide[v] = tap (l.echoSide, l.scaleA);
             if (l.scaleFade < 1.0f) {
-                echo[v] += l.scaleFade * (l.echoLine.read (l.echoTime * l.scaleB * sr) - echo[v]);
-                echoWide[v] += l.scaleFade * (l.echoSide.read (l.echoTime * l.scaleB * sr) - echoWide[v]);
+                echo[v] += l.scaleFade * (tap (l.echoLine, l.scaleB) - echo[v]);
+                echoWide[v] += l.scaleFade * (tap (l.echoSide, l.scaleB) - echoWide[v]);
             }
         }
         outL = outR = 0;
@@ -292,12 +305,24 @@ struct Rack {
             }
 
             // Echo: its own repeats, blended with another voice's.
+            // Under 20 ms the repeats run together into a pitch. There feedback sets how long that pitch rings (up to
+            // 12 s) instead of how loud each repeat is, and what goes in is turned down a little, since it builds up.
+            float feed = 1.15f * k.dFeed, into = k.on[echoFx], loud = 1.5f * k.dMix, sound = s, soundWide = side;
+            l.echoLow += 15.0f * twoPi / sr * (s - l.echoLow);
+            if (const float metal = clamp ((0.0199f - l.echoTime) / 0.004f); metal > 0) {
+                const float ring = 0.03f * std::exp2 (8.644f * k.dFeed);     // 0.03 to 12 s
+                const float goal = std::min (1.0f, 4 * k.dFeed) * std::exp2 (-9.966f * l.echoTime / ring);
+                feed += (goal - feed) * metal; feed = std::min (feed, 1.0f - 0.0004f * metal);
+                into *= 1 + (std::pow (std::max (0.0001f, 1 - goal), 0.1f) - 1) * metal;
+                sound -= l.echoLow * metal;                                   // nothing but sound goes round
+                loud *= 1 - 0.3f * metal;
+            }
             const float back = echo[v] + (echo[(v + from) % 4] - echo[v]) * k.dCross;
-            l.echoLine.push (0.6f * std::tanh ((s * k.on[echoFx] + back * 1.15f * k.dFeed) / 0.6f));
-            s += echo[v] * 1.5f * k.dMix;
+            l.echoLine.push (0.6f * std::tanh ((sound * into + back * feed) / 0.6f));
+            s += echo[v] * loud;
             const float backWide = echoWide[v] + (echoWide[(v + from) % 4] - echoWide[v]) * k.dCross;
-            l.echoSide.push (0.6f * std::tanh ((side * k.on[echoFx] + backWide * 1.15f * k.dFeed) / 0.6f));
-            side += echoWide[v] * 1.5f * k.dMix;
+            l.echoSide.push (0.6f * std::tanh ((soundWide * into + backWide * feed) / 0.6f));
+            side += echoWide[v] * loud;
 
             // Space, with an octave-up shimmer fed back into the reverb. The loop removes DC and lows,
             // softens highs, and its gain is scaled to the room size, so it always dies away.
@@ -333,8 +358,9 @@ struct Rack {
 
             const float gl = std::sqrt (1.0f - l.pan), gr = std::sqrt (l.pan), wet = 2.5f * k.rMix;
             const float wide = side * 0.7071f;
-            const float wl = s * gl + wide + (roomL + sparkle) * wet * (0.5f + 0.5f * gl);
-            const float wr = s * gr - wide + (roomR + sparkle) * wet * (0.5f + 0.5f * gr);
+            float wl = s * gl + wide + (roomL + sparkle) * wet * (0.5f + 0.5f * gl);
+            float wr = s * gr - wide + (roomR + sparkle) * wet * (0.5f + 0.5f * gr);
+            l.eq.process (wl, wr, k.on[eqFx], sr);
             outL += wl; outR += wr;
             voiceOut[v] = 0.5f * (wl + wr);
         }

@@ -1,4 +1,4 @@
-FOUR VOICE v07 (test version)
+FOUR VOICE v08 (test version)
 A four-voice synth for 64-bit Windows 10 or 11. VST3 only.
 
 
@@ -8,7 +8,7 @@ INSTALL
 
 2. Right-click the zip, choose Extract All, and open the extracted folder.
 
-3. Copy the whole "Four Voice v07.vst3" folder into:
+3. Copy the whole "Four Voice v08.vst3" folder into:
       C:\Program Files\Common Files\VST3
    Windows will ask for permission. Create the VST3 folder if it's missing.
 
@@ -23,14 +23,18 @@ about it. Only carry on if you got the zip directly from someone you trust.
 THINGS TO TRY
 
 - Drag any bar. Hold Shift while dragging to set how much the mod envelope
-  moves it.
-- Give each voice its own wave. Shift-click a wave to set all four.
-- Play a chord with strum up and snap turned to either side.
-- Turn up smear and play short notes.
-- Play a chord, then turn up spread and drift and watch the rings.
+  moves it. Click [lfo] first and Shift sets how much the LFO moves it.
+- Every section has a lock. Click it to give each voice its own settings,
+  then pick a voice with 1 2 3 4. Lock it again and they all match.
+- Click the square next to an effect to switch it on or off.
+- Open eq and drag the squares. Hold Alt to make them sharper.
+- In echo, take time down to a few ms and turn feedback up. Then try
+  follow note.
+- Change the voice order in play.
+- Turn up blur, or reso.
 - Chaos above 85% has lasers.
 - Click [randomise] until something good happens, then [save] it.
-- Click the box at the bottom to type commands, like: shimmer 80
+- Click the line at the bottom to type commands, like: shimmer 80
 - Click the little guy if he talks too much.
 
 Start with your volume low. Some settings get loud.
@@ -47,4 +51,4 @@ Windows version you use, and send a screenshot if you can see it.
 REMOVE IT
 
 Delete the folder you copied in step 3. To remove saved presets too, paste
-%APPDATA% into File Explorer's address bar and delete "Four Voice v07".
+%APPDATA% into File Explorer's address bar and delete "Four Voice v08".
